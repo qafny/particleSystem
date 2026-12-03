@@ -22,6 +22,10 @@ Require Import QBlue.QBlueParTransJwt.
 Require Import QBlue.QBlueParTransJwtProof.
 Require Import QBlue.QBlueTrotter.
 Require Import QBlue.QBlueUtility.
+Require QBlue.QBlueExpH.
+
+Ltac herm_unitary := apply expH_unitary; first [apply hermitian_norm_prog2mat | apply hermitian_normten].
+Ltac herm := first [apply hermitian_norm_prog2mat | apply hermitian_normten | auto with wf_db].
 
 (**** Approximate central value using 1st-order std Trotter
 Approx = exp(-itH_k) exp(-itH_{k-1}) ... exp(-itH_{1})
@@ -81,7 +85,7 @@ Proof.
   - simpl. apply unitary_compose.
     + auto with wf_db.
     + exact IH.
-    + apply expH_unitary.
+    + apply expH_unitary. apply (hermitian_norm_prog2mat [aten] d).
 Qed.
 
 Lemma unitary_approx_mult_exp : forall t k d hlist,
@@ -292,10 +296,33 @@ Definition cal_1st_trotter_error_bound (t : R) (d : nat) (hlist : norm_prog) : R
   | _ => (t*t/2) * (trotter_error_bound_helper gamma d hlist)
   end.
 
-(* norm(exp(A+B) - exp(A) exp(B)) <= [A, B] *)
-Axiom expmat_commnute_ineq: forall (n : nat) (m1 m2 : Square n) (t : R),
+(* scalars pull out of commutators *)
+Lemma cm_cscale : forall n (a b : C) (A B : Square n),
+  QBlueExpH.cm (a .* A) (b .* B) = (a * b) .* QBlueExpH.cm A B.
+Proof.
+  intros. unfold QBlueExpH.cm. rewrite !Mscale_mult_dist_l, !Mscale_mult_dist_r.
+  prep_matrix_equality. unfold Mminus, Mplus, Mopp, scale. lca.
+Qed.
+
+Lemma Cmod_Ci : Cmod Ci = 1.
+Proof. unfold Cmod. simpl. replace (0 * (0 * 1) + 1 * (1 * 1))%R with 1%R by ring. apply sqrt_1. Qed.
+
+(* norm(exp(-itB) exp(-itA) - exp(-it(A+B))) <= t^2/2 |[B, A]|, for Hermitian A, B
+   (Childs et al., "A Theory of Trotter Error"); proved in QBlueExpH.trotter1 *)
+Lemma expmat_commnute_ineq: forall (n : nat) (m1 m2 : Square n) (t : R),
+  WF_Matrix m1 -> WF_Matrix m2 -> m1 † = m1 -> m2 † = m2 ->
   norm n (Mminus (Mmult (expH n t m2) (expH n t m1)) (expH n t (m1 .+ m2)))
   <= (t*t/2) * (norm n (Mminus (Mmult m2 m1) (Mmult m1 m2))).
+Proof.
+  intros n m1 m2 t W1 W2 H1 H2. unfold norm.
+  rewrite !expH_eq, hgen_plus.
+  eapply Rle_trans.
+  - apply QBlueExpH.trotter1; auto with wf_db; apply hgen_anti_herm; auto.
+  - rewrite (hgen_WF n m1), (hgen_WF n m2), cm_cscale, QBlueExpH.mnorm_cscale by auto.
+    replace (Cmod (- Ci * - Ci)) with 1.
+    + unfold QBlueExpH.cm. lra.
+    + replace (- Ci * - Ci)%C with (RtoC (-1)) by lca. rewrite Cmod_R, Rabs_left; lra.
+Qed.
 
 (* commutator [X, Y] = XY - YX *)
 Definition mcomm {n : nat} (X Y : Square n) : Square n :=
@@ -303,13 +330,26 @@ Definition mcomm {n : nat} (X Y : Square n) : Square n :=
 
 (* second-order version of the one above, for two Hermitian matrices A, B:
    norm(exp(A/2) exp(B) exp(A/2) - exp(A+B)) <= |t|^3/12 [B,[B,A]] + |t|^3/24 [A,[A,B]]
-   (Childs et al., "A Theory of Trotter Error"; paper's Appendix C) *)
-Axiom expmat_strang_ineq : forall (n : nat) (A B : Square n) (t : R),
+   (Childs et al., "A Theory of Trotter Error"; paper's Appendix C); proved in
+   QBlueExpH.strang *)
+Lemma expmat_strang_ineq : forall (n : nat) (A B : Square n) (t : R),
+  WF_Matrix A -> WF_Matrix B ->
   is_hermitian_mat A -> is_hermitian_mat B ->
   norm n (Mminus (Mmult (expH n (t/2) A) (Mmult (expH n t B) (expH n (t/2) A)))
                  (expH n t (A .+ B)))
   <= (Rabs t ^ 3 / 12) * norm n (mcomm B (mcomm B A))
      + (Rabs t ^ 3 / 24) * norm n (mcomm A (mcomm A B)).
+Proof.
+  intros n A B t WA WB HA HB. unfold norm.
+  rewrite !expH_eq, hgen_plus.
+  eapply Rle_trans.
+  - apply QBlueExpH.strang; auto with wf_db; apply hgen_anti_herm; auto.
+  - rewrite (hgen_WF n A), (hgen_WF n B) by auto.
+    rewrite !cm_cscale, !QBlueExpH.mnorm_cscale.
+    replace (Cmod (- Ci * (- Ci * - Ci))) with 1.
+    + unfold QBlueExpH.cm, mcomm. lra.
+    + replace (- Ci * (- Ci * - Ci))%C with Ci by lca. symmetry. apply Cmod_Ci.
+Qed.
 
 (* norm facts, proved from the matrix norm in QBlueMatNorm.v *)
 Lemma matnorm_sum_triangle_ineq: forall (n : nat) (m1 m2 : Square n),
@@ -324,8 +364,15 @@ Lemma zero_norm_eqzero: forall (d: nat),
   norm d Zero = 0.
 Proof. intros. apply mnorm_zero. Qed.
 
-Axiom zero_expH_isI: forall (d : nat) (t : R),
+Lemma zero_expH_isI: forall (d : nat) (t : R),
   expH d t Zero = I d.
+Proof.
+  intros d t. rewrite expH_eq, hgen_WF by auto with wf_db.
+  unfold QBlueExpH.expm.
+  replace (RtoC t .* (- Ci .* @Zero d d)) with (RtoC 0 .* (@Zero d d))
+    by (prep_matrix_equality; unfold scale, Zero; lca).
+  apply QBlueExpH.expm_0.
+Qed.
 
 Lemma matnorm_mult_triangle_ineq: forall (n : nat) (m1 m2 : Square n),
   norm n (Mmult m1 m2) <= (norm n m1) * (norm n m2).
@@ -482,7 +529,7 @@ Proof.
       rewrite Mplus_0_r. reflexivity.
     }
     rewrite H3.
-    apply expmat_commnute_ineq.
+    apply expmat_commnute_ineq; unfold m1, m2; herm.
 
     -- rewrite zero_norm_eqzero. rewrite Rmult_0_r.
        apply Rle_refl.
@@ -738,8 +785,7 @@ Qed.
 (* A genuine, but LOOSER, second-order error bound: applying
    first_trotter_error_bound to `hlist` and to `rev hlist` at half the time
    step each, then combining via product_two_split_bound. This is real,
-   fully proved (Print Assumptions: only legitimate abstract-primitive
-   axioms, nothing invented) -- but it bounds cal_2nd_trotter_error by TWO
+   fully proved -- but it bounds cal_2nd_trotter_error by TWO
    applications of the FIRST-order bound at t/2 (an O(t^2) bound), not by
    suzuki_error_bound_helper's tighter O(t^3) double-commutator terms that
    second_trotter_error_bound below still needs. Concretely:
@@ -782,7 +828,7 @@ Proof.
       assert (Hnorm_fwd: norm (2^d) (mult_exp_list (t/2) d lp) = 1).
       { apply unitarymat_norm_eqone; [auto with wf_db | apply two_pow_pos | apply unitary_mult_exp_list]. }
       assert (Hnorm_E: norm (2^d) (expH (2^d) (t/2) (norm_prog2mat (rev lp) d)) = 1).
-      { apply unitarymat_norm_eqone; [auto with wf_db | apply two_pow_pos | apply expH_unitary]. }
+      { apply unitarymat_norm_eqone; [auto with wf_db | apply two_pow_pos | herm_unitary]. }
       rewrite Hnorm_fwd, Hnorm_E, Rmult_1_r, Rmult_1_l.
       assert (Hbound_rev: norm (2^d) (Mminus (mult_exp_list (t/2) d (rev lp))
                                         (expH (2^d) (t/2) (norm_prog2mat (rev lp) d)))
@@ -836,7 +882,7 @@ Proof.
   { cbn [norm_prog2mat]. rewrite Mplus_0_r. reflexivity. }
   rewrite Hsum.
   eapply Rle_trans.
-  - apply expmat_strang_ineq; apply hermitian_norm_prog2mat.
+  - apply expmat_strang_ineq; herm.
   - apply Req_le. unfold Rdiv. ring.
 Qed.
 
@@ -856,7 +902,7 @@ Proof.
   destruct (suzuki_comm_sum_helper d ((amp,f)::rest)) as [t1 t2] eqn:Hcomm.
   set (mid := expH (2^d) (t/2) (norm_prog2mat [(amp,f)] d)).
   assert (Hmidwf: WF_Matrix mid) by (unfold mid; auto with wf_db).
-  assert (Hmidu: Mmult mid (mid †) = I (2^d)) by (unfold mid; apply expH_unitary).
+  assert (Hmidu: Mmult mid (mid †) = I (2^d)) by (unfold mid; herm_unitary).
   unfold hybrid_wrap.
   assert (Hrewrite:
     Mmult (Mmult bwd mid) (Mmult (expH (2^d) t (norm_prog2mat rest d)) (Mmult mid fwd))
@@ -913,8 +959,8 @@ Proof.
       * eapply IH.
         -- auto with wf_db.
         -- auto with wf_db.
-        -- apply unitary_compose; [auto with wf_db | exact Hbwd | apply expH_unitary].
-        -- apply unitary_compose; [auto with wf_db | apply expH_unitary | exact Hfwd].
+        -- apply unitary_compose; [auto with wf_db | exact Hbwd | herm_unitary].
+        -- apply unitary_compose; [auto with wf_db | herm_unitary | exact Hfwd].
 Qed.
 
 (* cal_2nd_trotter_error's (Mplus _ (scale (-R1) _)) phrasing, as a plain Mminus. *)
@@ -1059,7 +1105,7 @@ Proof.
     + apply wf_approx_trotter_exp_2nd.
     + auto with wf_db.
     + apply unitary_approx_trotter_exp_2nd.
-    + apply expH_unitary.
+    + herm_unitary.
   - apply Rmult_le_compat_l.
     + apply pos_INR.
     + rewrite <- (cal_2nd_trotter_error_eq (t / INR (S N)) d lp Hne).
@@ -1084,7 +1130,7 @@ Proof.
     + auto with wf_db.
     + auto with wf_db.
     + apply unitary_mult_exp_list.
-    + apply expH_unitary.
+    + herm_unitary.
   - apply Rmult_le_compat_l.
     + apply pos_INR.
     + rewrite <- cal_1st_trotter_error_simplify.

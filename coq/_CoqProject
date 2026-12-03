@@ -1,6 +1,8 @@
 -R . QBlue
 QBlueUtility.v
 QBlueMatNorm.v
+QBlueMatrixExp.v
+QBlueExpH.v
 QBlueProofUtility.v
 QBlueSyntax.v
 QBlueType.v
@@ -19,6 +21,7 @@ QBlueSynthDigital.v
 QBlueSynthDigitalProof.v
 QBlueTTS_v4.v
 QBlueMarQSim.v
+QBlueMarQSim_FullCorrected.v
 QBlueQuantumWalk.v
 QBlueQSPCore.v
 QBlueQubitization.v
@@ -32,6 +35,6 @@ QBlueQubitization_opt.v
 QBlueQSVT_opt.v
 QBlueCompile.v
 QBlueHamiltonian.v
-QBlueMatrixExp.v
 QBlueQdrift_01.v
+QBlueQdriftProof_2.v
 Main.v

@@ -4,16 +4,17 @@ Require Import QuantumLib.Quantum.
 
 Require Import QBlue.QBlueSyntax.
 Require Import QBlue.QBlueMatNorm.
+Require Import QBlue.QBlueExpH.
 
 
 (* matrix norm (operator norm), defined in QBlueMatNorm.v *)
 Definition norm (n : nat) (M : Square n) : R := mnorm n M.
 
-(* exp(-i t H). The actual entries are left abstract (expH_raw); expH just
-   zeroes everything outside the n x n block. That makes WF_expH a lemma
-   instead of an axiom -- WF_Matrix is only about the matrix's shape, the
-   real math about expH is in the axioms below. *)
-Parameter expH_raw : forall n : nat, R -> Square n -> Square n.
+(* exp(-i t H), the matrix exponential of the generator -i H (QBlueExpH.v),
+   with entries outside the n x n block set to zero. *)
+Definition hgen {n : nat} (M : Square n) : Square n := make_WF ((- Ci) .* M).
+
+Definition expH_raw (n : nat) (t : R) (M : Square n) : Square n := expm t (hgen M).
 
 Definition expH (n : nat) (t : R) (M : Square n) : Square n :=
   fun i j => if (i <? n) && (j <? n) then expH_raw n t M i j else C0.
@@ -28,54 +29,78 @@ Proof.
 Qed.
 Global Hint Resolve WF_expH : wf_db.
 
+Lemma WF_hgen : forall n (M : Square n), WF_Matrix (hgen M).
+Proof. intros. unfold hgen. apply WF_make_WF. Qed.
+Global Hint Resolve WF_hgen : wf_db.
+
+Lemma expH_eq : forall n t (M : Square n), expH n t M = expm t (hgen M).
+Proof.
+  intros n t M. unfold expH, expH_raw. prep_matrix_equality.
+  destruct (Nat.ltb_spec x n); destruct (Nat.ltb_spec y n); simpl; try reflexivity;
+    rewrite WF_expm; auto.
+Qed.
+
 (* nothing downstream should look inside expH *)
 Global Opaque expH.
 
-(* expH is meant to model exp(-itM), the simulation of a Hamiltonian -- and the
-   whole premise of Hamiltonian simulation is that this is always unitary
-   (Section 1 of the paper: "exponentiated Hamiltonians yield unitary
-   operators"). Since expH is an abstract Parameter with no concrete
-   definition, this foundational property has to be axiomatized rather than
-   proved, same as WF_expH above. NOTE: this is stated unconditionally on M
-   (not "M Hermitian implies ..."), because lowprog_ten's amplitude is typed
-   as an unrestricted C rather than being statically constrained to be real
-   -- so a Hermitian-conditioned version would need that extra invariant
-   threaded through every caller. If that invariant ever gets added to the
-   syntax/type system, this axiom should be tightened to require it. *)
-Axiom expH_unitary : forall (n : nat) (t : R) (M : Square n),
-  Mmult (expH n t M) ((expH n t M) †) = I n.
+(* a Hermitian M gives an anti-Hermitian generator -i M *)
+Lemma hgen_anti_herm : forall n (M : Square n), M † = M -> anti_herm (hgen M).
+Proof.
+  intros n M HM. unfold anti_herm, hgen. prep_matrix_equality.
+  assert (Hxy : (M †) x y = M x y) by (rewrite HM; reflexivity).
+  unfold adjoint in Hxy. unfold make_WF, adjoint, scale.
+  destruct (Nat.ltb_spec x n); destruct (Nat.ltb_spec y n); simpl; try lca.
+  rewrite Cconj_mult_distr, Hxy. lca.
+Qed.
 
-(* expH models exp(-itM); simulating for t1 then t2 (same generator) is the
-   same as simulating for t1+t2 -- the semigroup property of time evolution.
-   Foundational property of the abstract primitive, same status as
-   WF_expH/expH_unitary. *)
-Axiom expH_add : forall (n : nat) (t1 t2 : R) (M : Square n),
+Lemma hgen_plus : forall n (A B : Square n), hgen (A .+ B) = hgen A .+ hgen B.
+Proof.
+  intros. unfold hgen. prep_matrix_equality. unfold make_WF, Mplus, scale.
+  destruct (Nat.ltb_spec x n); destruct (Nat.ltb_spec y n); simpl; lca.
+Qed.
+
+Lemma hgen_WF : forall n (M : Square n), WF_Matrix M -> hgen M = (- Ci) .* M.
+Proof.
+  intros n M H. unfold hgen. prep_matrix_equality. unfold make_WF, scale.
+  destruct (Nat.ltb_spec x n); destruct (Nat.ltb_spec y n); simpl; try reflexivity; rewrite H by lia; lca.
+Qed.
+
+(* exp(-itM) is unitary for Hermitian M *)
+Lemma expH_unitary : forall (n : nat) (t : R) (M : Square n), M † = M ->
+  Mmult (expH n t M) ((expH n t M) †) = I n.
+Proof.
+  intros n t M HM. rewrite expH_eq. apply expm_unitary; [auto with wf_db | apply hgen_anti_herm; exact HM].
+Qed.
+
+(* simulating for t1 then t2 is simulating for t1 + t2 *)
+Lemma expH_add : forall (n : nat) (t1 t2 : R) (M : Square n),
   Mmult (expH n t1 M) (expH n t2 M) = expH n (t1 + t2) M.
+Proof. intros. rewrite !expH_eq. apply expm_add. auto with wf_db. Qed.
 
 (* scaling the generator is the same as scaling the time: exp(-it(cM)) = exp(-i(ct)M).
    The compiler puts 1/N on the amplitudes, the error theorems put it on the time. *)
-Axiom expH_scale : forall (n : nat) (c t : R) (M : Square n),
+Lemma expH_scale : forall (n : nat) (c t : R) (M : Square n),
   expH n t (scale (RtoC c) M) = expH n (c * t) M.
+Proof.
+  intros. rewrite !expH_eq. unfold expm. f_equal.
+  unfold hgen. prep_matrix_equality. unfold make_WF, scale.
+  destruct (Nat.ltb_spec x n); destruct (Nat.ltb_spec y n); simpl; lca.
+Qed.
 
 Lemma expH_double : forall n t M, Mmult (expH n t M) (expH n t M) = expH n (2*t) M.
 Proof.
   intros. rewrite expH_add. f_equal. ring.
 Qed.
 
-(* Every axiom above is a generic property true of ANY valid simulation
-   operator -- this one is different in kind: it pins down expH's actual
-   value on specific generators, straight from the paper's own Figure 8
-   (itself citing Nielsen & Chuang's standard single-qubit rotation-gate
-   formulas). This is the first place expH gets a concrete value rather than
-   a structural property, and it's unavoidable -- without an anchor point
-   like this, nothing connects the abstract expH to any real circuit matrix,
-   so no digital/analog synthesis correctness lemma (4.3/4.4) can be proved
-   at all. *)
-Axiom expH_Z : forall (t : R),
+(* exp(-itZ) = diag(e^-it, e^it), as in the paper's Figure 8 *)
+Lemma expH_Z : forall (t : R),
   expH 2 t σz = fun x y => match x, y with
     | 0, 0 => Cexp (-t)     | 1, 1 => Cexp t
     | _, _ => C0
     end.
+Proof.
+  intros t. rewrite expH_eq, hgen_WF by auto with wf_db. apply expm_gz.
+Qed.
 
 (*********** Transform lowprog into Matrix. Needed for proving Hermitian **************)
 Definition pauli2mat (p : paulimat) : Square 2 :=
@@ -167,10 +192,8 @@ Definition is_hermitian_lowprog (H : lowprog) (n : nat) : Prop :=
    every term's amplitude is real (Definition 3.1 in the paper: "rj is a
    real number"). Working with norm_prog (R amplitude) instead of lowprog
    (C amplitude) throughout the Trotter proofs lets Hermiticity of the
-   generator be PROVED rather than assumed away, which is what several
-   expH axioms above had to route around (e.g. expH_unitary is stated
-   unconditionally on M rather than "M Hermitian implies..." specifically
-   because lowprog_ten's C amplitude gave no way to prove Hermiticity). **************)
+   generator be PROVED rather than assumed, which expH_unitary above needs
+   (it holds for Hermitian M). **************)
 
 Definition normten2mat (amp : R) (n : nat) (f : nat -> paulimat) : Matrix (2^n) (2^n) :=
   lowprogten2mat (RtoC amp) n f.

@@ -6,6 +6,7 @@ Require Import QuantumLib.Matrix.
 Require Import QBlue.QBlueUtility.
 Require Import QBlue.QBlueSyntax.
 Require Import QBlue.QBlueQdrift.
+Require Import QBlue.QBlueQdrift_01.
 Require Import QBlue.QBlueMarQSim.
 
 Local Open Scope R_scope.
@@ -13,7 +14,7 @@ Local Open Scope list_scope.
 
 
 Definition marqsim_lambda (lp : lowprog) : R :=
-  sum_w lp (length lp).
+  QBlueQdrift.sum_w (lowprog2norm_prog lp) (length lp).
 
 Definition marqsim_initial_distribution (lp : lowprog) : list R :=
   let lam := marqsim_lambda lp in
@@ -57,12 +58,13 @@ Definition marqsim_sample
     (marqsim_initial_distribution lp)
     lp None Nsample P [].
 
+(* QDrift's step count, on the lowprog form used here *)Definition marqsim_step (err t : R) (lp : lowprog) : nat :=  let lambda := marqsim_lambda lp in  let n1 := ceilR_N (R2 * lambda * lambda * t * t / err) in  ceilR_N ((INR n1) * (exp (R2 * t * lambda / (INR n1)))).
 Definition trotter_marqsim_paper
   (err t : R)
   (lp : lowprog)
   (P : nat -> list R)
   : lowprog :=
-  let N := qdrift_step err t lp in
+  let N := marqsim_step err t lp in
   let lam := marqsim_lambda lp in
   mult_r_hplus
     (lam * t / INR N)
@@ -930,7 +932,8 @@ Lemma marqsim_lambda_unfold :
 Proof.
   intros lp.
   unfold marqsim_lambda.
-  reflexivity.
+  generalize (length lp). induction lp as [| [z f] rem IH]; intros m; destruct m; simpl; try reflexivity.
+  unfold marqsim_lambda in IH. rewrite <- IH. reflexivity.
 Qed.
 
 
@@ -943,7 +946,7 @@ Lemma marqsim_get_trans_probability_list :
     map
       (fun x =>
          Rabs x /
-         sum_w lp (length lp))
+         QBlueQdrift.sum_w (lowprog2norm_prog lp) (length lp))
       (get_coef lp)
     =
     marqsim_pi_list lp.
@@ -1555,8 +1558,8 @@ Lemma marqsim_paper_step_scale_unfold :
 Proof.
   intros lp t N.
   unfold marqsim_paper_step_scale.
-  unfold marqsim_lambda.
-  reflexivity.
+  rewrite marqsim_lambda_unfold. reflexivity.
+
 Qed.
 
 
