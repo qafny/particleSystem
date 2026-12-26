@@ -18,10 +18,14 @@ QBlueQdrift.v
 QBlueQdriftProof.v
 QBlueSynth.v
 QBlueSynthDigital.v
+QBluePauliExp.v
 QBlueSynthDigitalProof.v
+QBlueSynthProof.v
 QBlueTTS_v4.v
 QBlueMarQSim.v
-QBlueMarQSim_FullCorrected.v
+QBlueMarQSimProof.v
+QBlueMinCostFlow.v
+QBlueMarQSimFlow.v
 QBlueQuantumWalk.v
 QBlueQSPCore.v
 QBlueQubitization.v

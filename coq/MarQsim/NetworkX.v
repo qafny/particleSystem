@@ -134,16 +134,8 @@ Fixpoint ssp_iteration (fuel: nat) (net: Network) (imbalance: list Z) : Network 
 
 *)
 
-(* Spec-level translation of networkx.network_simplex. *)
+(* networkx.network_simplex. Its answer is not trusted: QBlueMinCostFlow.check
+   tests the returned flow against node potentials, and check_sound proves a
+   flow that passes is a minimum-cost feasible flow (QBlueMarQSimFlow.v then
+   turns it into MarQSim's transition matrix). *)
 Parameter network_simplex : DiGraph -> Z * FlowDict.
-
-Axiom network_simplex_feasible :
-  forall g,
-    let '(_, f) := network_simplex g in
-    flow_feasible g f.
-
-Axiom network_simplex_optimal :
-  forall g f',
-    flow_feasible g f' ->
-    let '(cost, f) := network_simplex g in
-    cost = flow_cost g f /\ cost <= flow_cost g f'.

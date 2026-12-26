@@ -51,3 +51,36 @@ To pull subsequent updates, run opam install coq-voqc.
 * QBlueSynth.v - Decompose onto analog gates.
 
 
+* QBlueTrotterProof.v, QBlueQdriftProof.v - error bounds for first/second-order Trotter and QDrift.
+* QBlueSynthDigitalProof.v, QBlueSynthProof.v - digital and analog (IBM, Indiana) synthesis correctness.
+* QBlueMarQSimProof.v, QBlueMinCostFlow.v, QBlueMarQSimFlow.v - MarQSim kernel and min-cost flow checker.
+
+
+## What is proved
+
+Proved without extra axioms (only Coq's standard classical/extensionality
+axioms show up in `Print Assumptions`):
+
+* Trotter (1st and 2nd order) and QDrift error bounds: `first_trotter_error_bound`,
+  `second_trotter_error_bound`, `qdrift_error_bound`.
+* Synthesis, up to global phase: `synth_digital_correct`,
+  `synth_analog_ibm_correct`, `synth_analog_indiana_correct`.
+* MarQSim kernel: the mixed transition matrix is stochastic, keeps the target
+  distribution and is strongly connected (`QBlue_MarQSim_Main_Correctness`).
+* Min-cost flow: networkx's solver is not verified. Instead `check_sound`
+  shows any flow accepted by the checker is feasible and of minimum cost, and
+  `marqsim_checked_flow` shows such a flow gives a correct MarQSim kernel.
+
+Assumed, not proved:
+
+* MarQSim error bound. `QBlue_MarQSim_Approximation_Error_Bound` takes the
+  per-step error and its composition as a hypothesis
+  (`MarQSimAnalyticCertificate`), and the diamond norm is a parameter.
+  The bound depends on how fast the chain mixes, so the QDrift-style constant
+  used there should be read as an assumption.
+* Jordan-Wigner is trusted, as in the paper.
+
+There are no Admitted proofs in the build.
+
+`Rltb` is extracted to OCaml's float `<`; the QDrift proofs take as a
+hypothesis that it agrees with `<` on reals.

@@ -199,41 +199,10 @@ Proof.
 Qed. 
   
 
-(* Theorem for particle transformation from low-level to high-level *)
-Theorem particle_transoform_correctness: forall n st_type e op_type s, 
-  typing st_type e op_type -> WFState st_type s -> exists s1,
-  let H' := bexp_to_lowprog e st_type in
-  let s' := state_map s st_type in
-  let st_type' := state_type_bin st_type in
-  let s1' := state_map s1 st_type' in
-  blue_sem n st_type e s s1 /\ WFState st_type' s1' /\ blue_sem_low H' s' s1'.
-  intros n st_type e op_type sin Hty Hwf.
-  Proof.
-    destruct (type_soundness st_type e op_type n sin Hty Hwf)
-    as [s1 [Hsem HWFr]].
-
-    exists s1.
-
-    repeat split.
-
-    - exact Hsem.
-    
-    - (* WFState (state_type_bin st_type) (state_map s1 (state_type_bin st_type)) *)
-    (* Any lemma that says mapping/bin-typing preserves WF works here *)
-    apply WFState_state_map_bin; exact HWFr.
-
-    
-    - admit. 
-      (* apply bexp_to_lowprog_sound; exact Hsem. *)
-
-  
-Admitted. 
+(* The Jordan-Wigner step is trusted, as in the paper; the
+   lemmas above only show the binary state map stays well formed. *)
 
 
-(* Theorem hermitian_high2low: forall (H : highprog) is_hermitian_high H ->
-high2low H = L-> wf_lowprog L.
-Proof.
-Admitted. *)
 
 
 Lemma WF_pauli2mat : forall p : paulimat, WF_Matrix (pauli2mat p).

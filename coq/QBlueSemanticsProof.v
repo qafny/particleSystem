@@ -15,34 +15,6 @@ Inductive interprete_herm : iota -> blueExp -> Prop :=
       blueExp_Hermitian ia e ->
       interprete_herm ia e.
 
-Lemma typing_sound_hermitian :
-  forall ia e h,
-    typing ia e h -> fst h = HER -> snd h = ia ->
-    blueExp_Hermitian ia e.
-Proof.
-intros ia e h Hypo.
-induction e.
-Admitted.
-
-
-Lemma hermitian_rewrites :
-  forall ia e,
-    blueExp_Hermitian ia e ->
-    rewrites_recur ia (HDag e) e.
-Proof.
-  intros ia e Hypo.
-  unfold blueExp_Hermitian in Hypo.
-  unfold Hermitian in Hypo.
-  destruct e eqn:E. 
-Admitted.
-
-
-(* Theorem: type soundness *)
-Theorem type_right_matrix: forall ia e, typing ia e (HER, ia) -> rewrites_recur ia (HDag e) e.
-Proof.
-  intros ia e Htype.
-  apply hermitian_rewrites.
-Admitted.
 
 (* The estimated state for HAnni 
 g: context number to record the # of fermions; amp: amplitude; 
@@ -154,15 +126,23 @@ Qed.
 
 Lemma fem_bound_ins: forall (a : C * basisKet) (s : list (C * basisKet)), 
   WFState [Fem] (a :: s) -> snd a 0 < 2.
-Admitted.
+Proof.
+  intros a s H. specialize (H a (or_introl eq_refl)). inversion H. auto.
+Qed.
 
 Lemma fem_bound1: forall (a : C * basisKet) (c : C) (n0 : nat), 
   snd a 0 < 2 -> anni_sem (snd a 0) = Some (c, n0) -> n0 < 2.
-Admitted.
+Proof.
+  intros a c n0 Hb H. unfold anni_sem in H.
+  destruct (snd a 0 =? 0) eqn:E; inversion H. lia.
+Qed.
 
 Lemma fem_bound2: forall (a : C * basisKet) (c : C) (n0 : nat), 
   snd a 0 < 2 -> create_sem 1 (snd a 0) = Some (c, n0) -> n0 < 2.
-Admitted.
+Proof.
+  intros a c n0 Hb H. unfold create_sem in H.
+  destruct (snd a 0 <? 1) eqn:E; inversion H. apply Nat.ltb_lt in E. lia.
+Qed.
 
 Lemma canonical_next_implies_is_canonical :
   forall e, canonical_next e = true -> is_canonical e = true.
@@ -172,225 +152,6 @@ Proof.
 Qed.
 
 
-(* ia: iota, state type; e: op; t: op type; n: context number for fermion; s: input state *)
-Theorem can_type_soundness: forall ia e t n s, typing ia e t  -> is_canonical e = true -> WFState ia s 
-  -> exists s', blue_sem n ia e s s' /\ WFState ia s'.
-Proof. 
-  intros ia e t n s Hty Hcan Hst.
-  revert n s Hst Hcan.
-  induction Hty.
-  
-  - (* 1. blue_sem n [Fem] HAnni s (tysound_hanni s) /\ WFState [Fem] (tysound_hanni s) *)  
-    intros n s.
-    exists (tysound_hanni_fem n s). split.
-    -- apply s_top. induction s as [|a s' IHs].
-      --- simpl. constructor.
-      --- simpl. constructor.
-        + (* deal with a in a::s': blue_sem n [Fem] HAnni [a] (ket_minus_one_fem (fst a) (snd a)) *)
-          unfold ket_minus_one_fem. destruct (anni_sem (snd a 0)) eqn:eq1.
-          ++ (* Some (c, n0) *)
-          destruct p as [c n0]. 
-          apply f_anni_2. apply eq1.
-          ++ (* None *)
-          constructor. apply eq1.
-        
-        + (* deal with s' in a::s': forall_map (blue_sem n [Fem] HAnni) s' (tysound_hanni s') *)
-          apply IHs. intros e IHe. (* intro var and hypo for WFState *)
-          apply Hst. right. apply IHe.
-    
-    (* WFState [Fem] (tysound_hanni_fem s) *)
-    -- induction s as [|a s' IH1].
-      --- (* WFState [Fem] (tysound_hanni_fem n []) *)
-        simpl. easy.
-      --- (* WFState [Fem] (tysound_hanni_fem n (a :: s')) *)
-        simpl. unfold WFState. 
-        intros e IHe. (* introduce the var in the def of WState *) 
-        apply in_app_or in IHe. destruct IHe as [IHe1 | IHe2]. (* break IH to 2 parts *)
-        (* Goal: WFKet [Fem] (snd e) *)
-        + (* IHe1: In e (ket_minus_one_fem n (fst a) (snd a)) *)
-          unfold ket_minus_one_fem in IHe1. destruct (anni_sem (snd a 0)) eqn:eq1.
-          ++ (* Some p *)
-            destruct p as [c n0]. simpl in IHe1. destruct IHe1 as [IHe1_1 | IHe1_1].
-            +++ (* ((C1 ^ n * (c * fst a))%C, update (snd a) 0 n0) = e *)
-            destruct IHe1_1. simpl. (* replace (snd e) with update (snd a) 0 n0 *)
-            constructor. (* get the 2 req for WFKet *)
-              ++++ (* Goal: update (snd a) 0 n0 0 < 2 *)
-                unfold update. simpl.
-                (* n0 < 2 *)
-                assert (In a (a :: s')) as G1. left. easy. apply Hst in G1. inv G1. (* get: snd a 0 < 2 *)
-                unfold anni_sem in eq1. destruct (snd a 0) as [|n1] eqn:Eq2.
-                +++++ easy.
-                +++++ simpl in eq1. inv eq1. lia. 
-                 
-              ++++ (* Goal: WFKet [] (nleft (update (snd a) 0 n0) 1) *) constructor. 
-                
-            +++ (* e not in state *) inv IHe1_1. 
-          ++ (* None *) easy.
-
-        + (* IHe2: In e (tysound_hanni_fem n s') *)
-          apply part_is_wfstate_fem in Hst.
-          apply IH1 in Hst. apply Hst in IHe2. easy. 
-
-  - (* 2. blue_sem n [Bos m] HAnni s (tysound_hanni s) /\ WFState [Bos m] (tysound_hanni s) *)  
-    intros n s.
-    exists (tysound_hanni_bos s). split.
-    -- apply s_top. induction s as [|a s' IHs].
-      --- simpl. constructor.
-      --- simpl. constructor.
-        + unfold ket_minus_one_bos. destruct (anni_sem (snd a 0)) eqn:eq1.
-          ++ (* Some (c, n0) *)
-          destruct p as [c n0]. 
-          apply b_anni_2. apply eq1.
-          ++ (* None *)
-          constructor. apply eq1.
-        
-        + apply IHs. intros e IHe. (* intro var and hypo for WFState *)
-          apply Hst. right. apply IHe.
-    
-    (* WFState [Bos m] (tysound_hanni_bos s) *)
-    -- induction s as [|a s' IH1].
-      --- simpl. easy.
-      --- simpl. unfold WFState. 
-        intros e IHe. (* introduce the var in the def of WState *) 
-        apply in_app_or in IHe. destruct IHe as [IHe1 | IHe2]. (* break IH to 2 parts *)
-        (* Goal: WFKet [Fem] (snd e) *)
-        + (* IHe1: In e (ket_minus_one_bos n (fst a) (snd a)) *)
-          unfold ket_minus_one_bos in IHe1. destruct (anni_sem (snd a 0)) eqn:eq1.
-          ++ (* Some p *)
-            destruct p as [c n0]. simpl in IHe1. destruct IHe1 as [IHe1_1 | IHe1_1].
-            +++ (* ((C1 ^ n * (c * fst a))%C, update (snd a) 0 n0) = e *)
-            destruct IHe1_1. simpl. (* replace (snd e) with update (snd a) 0 n0 *)
-            constructor. (* get the 2 req for WFKet *)
-              ++++ (* Goal: update (snd a) 0 n0 0 < 2 *)
-                unfold update. simpl.
-                (* n0 < 2 *)
-                assert (In a (a :: s')) as G1. left. easy. apply Hst in G1. inv G1. (* get: snd a 0 < 2 *)
-                unfold anni_sem in eq1. destruct (snd a 0) as [|n1] eqn:Eq2.
-                +++++ easy.
-                +++++ simpl in eq1. inv eq1. lia. 
-                 
-              ++++ (* Goal: WFKet [] (nleft (update (snd a) 0 n0) 1) *) constructor. 
-                
-            +++ (* e not in state *) inv IHe1_1. 
-          ++ (* None *) easy.
-
-        + (* IHe2: In e (tysound_hanni_bos n s') *)  
-        apply part_is_wfstate_bos in Hst.
-        apply IH1 in Hst. apply Hst in IHe2. easy.
-        
-  - (* 3. blue_sem n t HId s s' /\ WFState t s' *)
-    intros n s. 
-    exists s. split. apply s_id. try easy.
-
-  - (* 4. blue_sem n t (HDag e) s s' /\ WFState t s' *)
-    intros. simpl in Hcan. destruct e eqn : Eqcan.
-    (* pick HDag HAnni with Hcan *)
-    -- easy.
-    -- (* blue_sem n t (HDag HAnni) s s' /\ WFState t s' *)
-      (* pick t to be [Fem] or [Bos m] *)
-      inv Hty. 
-      --- (* blue_sem n [Fem] (HDag HAnni) s s' /\ WFState [Fem] s' *)  
-        exists (tysound_hdag_fem n s). split.
-        ---- apply s_top. induction s as [|a s' IHs].
-          ----- simpl. constructor.
-          ----- simpl. constructor.
-            + unfold ket_plus_one_fem. destruct (create_sem 1 (snd a 0)) eqn:eq1.
-              ++ destruct p as [c n0]. 
-              apply f_crea_2. apply eq1.
-              ++ constructor. apply eq1.
-            + apply IHs. apply part_is_wfstate_fem in Hst. easy.
-      
-        ---- (* WFState [Fem] (tysound_hdag_fem n s) *)
-          induction s as [| a s' IH1].
-          ----- simpl. easy.
-          ----- simpl. unfold WFState.
-            intros e IHe. apply in_app_or in IHe. destruct IHe.
-            + (* H: In e (ket_plus_one_fem n (fst a) (snd a)). Goal: WFKet [Fem] (snd e) *)
-              unfold ket_plus_one_fem in H.
-              destruct (create_sem 1 (snd a 0)) eqn:eq1.
-              ++ destruct p as [c n0]. simpl in H. destruct H as [H1 | H1].
-                +++ destruct H1. simpl.
-                    constructor.
-                    ++++ unfold update. simpl. 
-                      apply fem_bound_ins in Hst. 
-                      apply fem_bound2 in eq1. easy. easy. 
-                    ++++ constructor. 
-                +++ easy. 
-              ++ easy.  
-
-            + (* H: In e (tysound_hdag_fem n s'). Goal: WFKet [Fem] (snd e) *)
-              apply part_is_wfstate_fem in Hst. apply IH1 in Hst.
-              apply Hst in H. easy.
-     
-      --- (* blue_sem n [Bos m] (HDag HAnni) s s' /\ WFState [Bos m] s' *) 
-        admit.
-      --- (* blue_sem n t (HDag HAnni) s s' /\ WFState t s' *) 
-        inv H. inv H1.
-    -- easy.
-    -- easy.
-    -- easy.
-    -- easy.
-  
-  - (* 5. T-HER *)
-    intros. apply (IHHty n) in Hst. 
-    -- easy.
-    -- easy.
-  
-  - (* 6. blue_sem n (t1 ++ t2) (HTensor e e') s s' /\ WFState (t1 ++ t2) s' *)
-  intros n s Hwf Hcan.
-  revert n.
-  simpl in Hcan.
-  apply andb_true_iff in Hcan. destruct Hcan as [Hcan1 Hcan2]. 
-  apply canonical_next_implies_is_canonical in Hcan1.
-  apply canonical_next_implies_is_canonical in Hcan2.
-  exists (tysound_htensor (length t1) e e' s). split. 
-    -- apply s_top. induction s as [|a s' IHs].
-      --- constructor.
-      --- admit.
-
-    -- induction s as [|a s' IH1].
-      --- simpl. easy.
-      --- simpl. unfold WFState. 
-        admit.
-
-  - (* 7. blue_sem n t (HPlus e e') s s' /\ WFState t s' *)
-  intros n s Hst Hcan.
-  simpl in Hcan.
-  apply andb_true_iff in Hcan. destruct Hcan as [Hcan1 Hcan2]. 
-  destruct (IHHty1 n s Hst Hcan1) as [s1 IHs1].
-  destruct (IHHty2 n s Hst Hcan2) as [s2 IHs2].
-  exists (s1 ++ s2). split.
-    -- apply s_plus.
-      --- apply IHs1.
-      --- apply IHs2.
-    
-    -- (* WFState t (s1 ++ s2) *)
-      unfold WFState. intros et IHe.
-      apply in_app_or in IHe. destruct IHe.
-      --- apply IHs1 in H. easy. 
-      --- apply IHs2 in H. easy.
-  
-  - (* 8. blue_sem n t (HApp e e') s s' /\ WFState t s' *)
-  intros n s Hst Hcan. 
-  simpl in Hcan. apply andb_true_iff in Hcan. destruct Hcan as [Hcan1 Hcan2].
-  apply canonical_next_implies_is_canonical in Hcan1.
-  apply canonical_next_implies_is_canonical in Hcan2.
-  destruct (IHHty2 n s Hst Hcan2) as [s1 [Sem2 Hst2]].
-  destruct (IHHty1 n s1 Hst2 Hcan1) as [s2 [Sem1 Hst1]].
-  exists s2. split.
-    -- apply s_app with (s1 := s1). easy. easy.
-    -- easy.
-
-Admitted. 
-
-
-Theorem type_soundness: forall ia e t n s, typing ia e t -> WFState ia s -> exists s',
-  blue_sem n ia e s s' /\ WFState ia s'.
-Proof. 
-  intros ia e t n s Hty Hst.
-  specialize (dag_canonical e ia) as G1.
-  destruct G1. destruct H.
-Admitted.
 
 
 

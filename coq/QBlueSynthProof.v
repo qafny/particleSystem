@@ -1,448 +1,613 @@
-(* Do synthesization upon different hardware *)
+(* Correctness of analog synthesis (paper's Algorithms 2 and 3, Lemma 4.7).
 
+   An analog schedule is a list of ugates (t, P), each run as exp(-i t P).
+   We read a list as the composition U1 ∘ U2 ∘ ... (the paper's ∘, Fig. 5),
+   i.e. the matrix product in list order.  For the IBM backend
+   (synth_analog_ibm_single) and the Indiana backend
+   (synth_analog_indiana_single) we show the schedule for t P equals
+   exp(-i t P) up to a global phase.
+
+   An earlier version of this file proved an older digital circuit; that is
+   now QBlueSynthDigitalProof.v. *)
+
+Require Import Reals.
 Require Import QuantumLib.Matrix.
 Require Import QuantumLib.Quantum.
-
-
-(* Define the synth step for IBM digital computer. *)
-From SQIR Require Import ExtractionGateSet.
-From VOQC Require Import FullGateSet.
-From VOQC Require Import Main.
-
+Require Import QuantumLib.Proportional.
+Require Import Lia Lra.
 
 Require Import QBlue.QBlueUtility.
 Require Import QBlue.QBlueSyntax.
-Require Import QBlue.QBlueParTransJwt.
+Require Import QBlue.QBlueSynth.
 Require Import QBlue.QBlueProofUtility.
+Require Import QBlue.QBluePauliExp.
 
+Import ListNotations.
+Local Open Scope C_scope.
 
-Module EG := ExtractionGateSet.
-Module FG := FullGateSet.
+(* ---------- 2x2 matrices by entries ---------- *)
 
-Fixpoint front_half (n:nat) (f: nat -> paulimat) :=
-  match n with
-   | 0 => EG.SKIP
-   | S m => match (f m) with
-              | paulix => EG.useq (front_half m f)  (EG.H m) 
-              | pauliy => EG.useq (front_half m f) (EG.useq (EG.U1 (PI / IZR 2) m) (EG.H m))
-              | _ => front_half m f
-            end
+Definition m2 (a b c d : C) : Square 2 :=
+  fun x y => match x, y with 0, 0 => a | 0, 1 => b | 1, 0 => c | 1, 1 => d | _, _ => C0 end%nat.
+
+Lemma m2_mult : forall a b c d e f g h,
+  m2 a b c d × m2 e f g h = m2 (a * e + b * g) (a * f + b * h) (c * e + d * g) (c * f + d * h).
+Proof. intros. prep_matrix_equality. unfold m2, Mmult. destruct x as [|[|x]], y as [|[|y]]; simpl; lca. Qed.
+
+Lemma m2_plus : forall a b c d e f g h, m2 a b c d .+ m2 e f g h = m2 (a + e) (b + f) (c + g) (d + h).
+Proof. intros. prep_matrix_equality. unfold m2, Mplus. destruct x as [|[|x]], y as [|[|y]]; simpl; lca. Qed.
+
+Lemma m2_scale : forall k a b c d, k .* m2 a b c d = m2 (k * a) (k * b) (k * c) (k * d).
+Proof. intros. prep_matrix_equality. unfold m2, scale. destruct x as [|[|x]], y as [|[|y]]; simpl; lca. Qed.
+
+Lemma I_m2 : I 2 = m2 C1 C0 C0 C1.
+Proof.
+  prep_matrix_equality. unfold m2, I.
+  destruct x as [|[|x]], y as [|[|y]]; simpl; try reflexivity. destruct (x =? y); reflexivity.
+Qed.
+
+Lemma X_m2 : σx = m2 C0 C1 C1 C0.
+Proof. prep_matrix_equality. unfold m2, σx. destruct x as [|[|x]], y as [|[|y]]; reflexivity. Qed.
+
+Lemma Y_m2 : σy = m2 C0 (- Ci) Ci C0.
+Proof. prep_matrix_equality. unfold m2, σy. destruct x as [|[|x]], y as [|[|y]]; reflexivity. Qed.
+
+Lemma Z_m2 : σz = m2 C1 C0 C0 (- C1).
+Proof. prep_matrix_equality. unfold m2, σz. destruct x as [|[|x]], y as [|[|y]]; reflexivity. Qed.
+
+Lemma H_m2 : hadamard = m2 (C1 / √ 2) (C1 / √ 2) (C1 / √ 2) (- (C1 / √ 2)).
+Proof. prep_matrix_equality. unfold m2, hadamard. destruct x as [|[|x]], y as [|[|y]]; reflexivity. Qed.
+
+Lemma P_m2 : forall a, phase_shift a = m2 C1 C0 C0 (Cexp a).
+Proof. intros. prep_matrix_equality. unfold m2, phase_shift. destruct x as [|[|x]], y as [|[|y]]; reflexivity. Qed.
+
+Lemma c4 : RtoC (cos (PI / 4)) = / √ 2.
+Proof.
+  rewrite cos_PI4. replace (1 / sqrt 2)%R with (/ sqrt 2)%R by (field; apply sqrt2_neq_0).
+  rewrite RtoC_inv; try reflexivity; try apply sqrt2_neq_0.
+Qed.
+
+Lemma s4 : RtoC (sin (PI / 4)) = / √ 2.
+Proof.
+  rewrite sin_PI4. replace (1 / sqrt 2)%R with (/ sqrt 2)%R by (field; apply sqrt2_neq_0).
+  rewrite RtoC_inv; try reflexivity; try apply sqrt2_neq_0.
+Qed.
+
+Lemma c7 : RtoC (cos (7 * PI / 4)) = / √ 2.
+Proof.
+  replace (7 * PI / 4)%R with (- (PI / 4) + 2 * INR 1 * PI)%R by (simpl; lra).
+  rewrite cos_period, cos_neg. apply c4.
+Qed.
+
+Lemma s7 : RtoC (sin (7 * PI / 4)) = - / √ 2.
+Proof.
+  replace (7 * PI / 4)%R with (- (PI / 4) + 2 * INR 1 * PI)%R by (simpl; lra).
+  rewrite sin_period, sin_neg, RtoC_opp, s4. reflexivity.
+Qed.
+
+Lemma Cexp_m2 : Cexp (- (PI / 2)) = - Ci.
+Proof. unfold Cexp. rewrite cos_neg, sin_neg, cos_PI2, sin_PI2. lca. Qed.
+
+Lemma Cexp_cs : forall a, Cexp a = RtoC (cos a) + RtoC (sin a) * Ci.
+Proof. intros. unfold Cexp. lca. Qed.
+
+Lemma Cexp_p4 : Cexp (PI / 4) = / √ 2 + / √ 2 * Ci.
+Proof. rewrite Cexp_cs, c4, s4. reflexivity. Qed.
+
+Lemma Cexp_m4 : Cexp (- (PI / 4)) = / √ 2 - / √ 2 * Ci.
+Proof. rewrite Cexp_cs, cos_neg, sin_neg, RtoC_opp, c4, s4. lca. Qed.
+
+Ltac m2s := rewrite ?I_m2, ?X_m2, ?Y_m2, ?Z_m2, ?H_m2, ?P_m2;
+  rewrite ?Cexp_m2, ?Cexp_p4, ?Cexp_m4, ?Cexp_PI2;
+  repeat (rewrite ?m2_scale, ?m2_plus, ?m2_mult);
+  f_equal; C_field_simplify; try lca; try nonzero.
+
+(* one-qubit exponential exp(-i t P) = cos t I - i sin t P *)
+Definition e1 (t : R) (P : Square 2) : Square 2 :=
+  RtoC (cos t) .* I 2 .+ (- Ci * RtoC (sin t)) .* P.
+
+Definition Hx : Square 2 := e1 (PI / 4) σx × e1 (PI / 4) σz × e1 (PI / 4) σx.
+
+Lemma Hx_eq : Hx = Cexp (- (PI / 2)) .* hadamard.
+Proof. unfold Hx, e1. rewrite c4, s4. m2s. Qed.
+
+Lemma Sx_eq : e1 (PI / 4) σz = Cexp (- (PI / 4)) .* phase_shift (PI / 2).
+Proof. unfold e1. rewrite c4, s4. m2s. Qed.
+
+Lemma Sdx_eq : e1 (7 * PI / 4) σz = Cexp (PI / 4) .* phase_shift (- (PI / 2)).
+Proof. unfold e1. rewrite c7, s7. m2s. Qed.
+
+(* ---------- schedules ---------- *)
+
+Definition ugm (n : nat) (u : ugate) : Square (2 ^ n) := expH (2 ^ n) (fst u) (pstr n (snd u)).
+
+Fixpoint ugsm (n : nat) (l : list ugate) : Square (2 ^ n) :=
+  match l with
+  | [] => I (2 ^ n)
+  | u :: l' => ugm n u × ugsm n l'
   end.
 
-Fixpoint mid_paulis (n:nat) (amp:R) f :=
-  match n with
-   | 0 => (EG.SKIP,None)
-   | S m => if is_i (f m)
-            then mid_paulis m amp f
-            else let (c,b') := mid_paulis m amp f in
-                 match b' with None => (EG.U1 amp m, Some m)
-                            | Some v => (EG.useq (EG.CX m v) (EG.useq c (EG.CX m v)), Some m)
-                 end
-  end.
+Lemma WF_ugm : forall n u, WF_Matrix (ugm n u).
+Proof. intros. apply WF_expH. Qed.
 
+Lemma WF_ugsm : forall n l, WF_Matrix (ugsm n l).
+Proof. induction l; simpl; auto using WF_ugm with wf_db. Qed.
 
-Definition synth_digital_ibm_apauli (n:nat) (t:R) (f: nat -> paulimat) :=
- let (c,b') := (mid_paulis n t f) in EG.useq (front_half n f) (EG.useq c (EG.invert (front_half n f))).
-
-Open Scope nat_scope.
-
-Lemma change_dim_unfold: forall (u: EG.ucom EG.U) m n,
-  UnitarySem.uc_eval (EG.to_base_ucom m u) 
-   = UnitarySem.uc_eval (UnitaryOps.cast ((EG.to_base_ucom n u)) m).
+Lemma ugsm_app : forall n l1 l2, ugsm n (l1 ++ l2) = ugsm n l1 × ugsm n l2.
 Proof.
-  intros u m n.
-  rewrite <- change_dim.
-  unfold EG.uc_eval. easy.
-Qed. 
-
-Lemma front_has_WF: forall n f, well_formed (front_half n f).
-Proof.
-  intros. induction n. simpl in *.
-  apply WF_uapp. easy.
-  simpl in *.
-  destruct (f n). apply WF_useq. apply IHn.
-  apply WF_uapp. easy.
-  apply WF_useq. apply IHn.
-  apply WF_useq. apply WF_uapp. easy. apply WF_uapp. easy.
-  apply IHn. apply IHn.
+  induction l1; intros; simpl.
+  - symmetry. apply Mmult_1_l, WF_ugsm.
+  - rewrite IHl1, Mmult_assoc. reflexivity.
 Qed.
 
-Lemma front_half_WF : forall n f, 0 < n -> uc_well_typed (to_base_ucom n (front_half n f)).
+Definition delta (q : nat) (A : Square 2) : nat -> Square 2 := fun r => if r =? q then A else I 2.
+
+Lemma expH_single : forall n q t g, (q < n)%nat ->
+  (forall r, (r < n)%nat -> r <> q -> g r = paulii) ->
+  expH (2 ^ n) t (pstr n g) = tens n (delta q (e1 t (pauli2mat (g q)))).
 Proof.
-  intros.
-  induction n; simpl in *. inv H.
-  destruct n. destruct (f 0); simpl in *.
-  replace R0 with (IZR Z0); try (easy; simpl in *).
-  apply SQIR.WT_seq. apply SQIR.WT_app1. lia.
-  apply uc_well_typed_H. lia.
-  apply SQIR.WT_seq. apply SQIR.WT_app1. lia.
-  apply SQIR.WT_seq. apply SQIR.WT_app1. lia.
-  apply uc_well_typed_H. lia.
-  apply SQIR.WT_app1. lia.
-  apply SQIR.WT_app1. lia.
-  remember (S n) as a.
-  destruct (f a); simpl in *.
-  apply SQIR.WT_seq.
-  apply change_dim_WT with (m := a); try lia.
-  apply front_has_WF. apply IHn.
-  lia.
-  apply uc_well_typed_H.
-  lia.
-  apply SQIR.WT_seq.
-  apply change_dim_WT with (m := a); try lia.
-  apply front_has_WF. apply IHn. lia.
-  apply SQIR.WT_seq. apply SQIR.WT_app1. lia.
-  apply uc_well_typed_H. lia.
-  apply change_dim_WT with (m := a); try lia.
-  apply front_has_WF. apply IHn. lia.
-  apply change_dim_WT with (m := a); try lia.
-  apply front_has_WF. apply IHn. lia.
+  intros n q t g Hq Hg. rewrite expH_pstr.
+  assert (HI : I (2 ^ n) = tens n (fun _ => I 2)) by (symmetry; apply tens_I; auto).
+  rewrite HI. unfold pstr.
+  rewrite <- (tens_scale n (fun _ => I 2) q (RtoC (cos t))) by exact Hq.
+  rewrite <- (tens_scale n (fun r => pauli2mat (g r)) q (- Ci * RtoC (sin t))) by exact Hq.
+  rewrite (tens_plus n _ _ q Hq).
+  - apply tens_ext. intros r Hr. unfold delta, e1. destruct (Nat.eqb_spec r q); [subst; reflexivity |].
+    try rewrite Hg by auto; reflexivity.
+  - intros r Hr Hne. destruct (Nat.eqb_spec r q); [lia |]. try rewrite Hg by auto; reflexivity.
 Qed.
 
-Lemma synth_front_correctness: forall n f, 0 < n -> add_front n f = EG.uc_eval n (front_half n f).
+Lemma WF_tens_delta : forall n q A, WF_Matrix A -> WF_Matrix (tens n (delta q A)).
+Proof. intros. apply WF_tens. intros. unfold delta. destruct (_ =? _); auto with wf_db. Qed.
+
+Lemma tens_delta_mult : forall n q A B,
+  tens n (delta q A) × tens n (delta q B) = tens n (delta q (A × B)).
 Proof.
-  intros.
-  induction n; simpl in *. inv H.
-  destruct n; simpl in *.
-  unfold EG.uc_eval. 
-  destruct (f 0); simpl in *.
-  replace R0 with (IZR Z0); try (easy; simpl in *).
-  rewrite eval_H. autorewrite with eval_db.
-  bdestruct (0 + 1 <=? 1).
-  rewrite I_rotation. gridify. inv H0.
-  replace R0 with (IZR Z0); try (easy; simpl in *).
-  autorewrite with eval_db.
-  bdestruct (0 + 1 <=? 1).
-  rewrite I_rotation. rewrite phase_shift_rotation.
-  gridify. inv H0.
-  replace R0 with (IZR Z0); try (easy; simpl in *).
-  rewrite I_rotation. autorewrite with eval_db.
-  bdestruct (0 + 1 <=? 1). gridify. inv H0.
-  replace R0 with (IZR Z0); try (easy; simpl in *).
-  rewrite I_rotation. autorewrite with eval_db.
-  bdestruct (0 + 1 <=? 1). gridify. inv H0.
-  rewrite IHn; try lia.
-  destruct (f (S n)); simpl in *.
-  unfold EG.uc_eval. 
-  simpl in *.
-  rewrite denote_H.
-  rewrite change_dim_unfold with (m := S (S n)) (n := S n).
-  replace (S (S n)) with (S n + 1) by lia.
-  rewrite <- pad_dims_r.
-  repeat rewrite kron_1_r.
-  repeat rewrite kron_1_l; try auto_wf.
-  autorewrite with eval_db.
-  replace (S n + 1) with (S (S n)) by lia.
-  bdestruct (S (S n) <=? S (S n)).
-  assert ((S (S n) - S (S n)) = 0) by lia.
-  rewrite H1. gridify. easy. lia.
-  assert (uc_well_typed (to_base_ucom (S n) (front_half (S n) f))) as WF.
-  apply front_half_WF. lia.
-  simpl in *. apply WF.
-  unfold EG.uc_eval. 
-  simpl in *.
-  rewrite denote_H.
-  rewrite change_dim_unfold with (m := S (S n)) (n := S n).
-  replace (S (S n)) with (S n + 1) by lia.
-  rewrite <- pad_dims_r.
-  repeat rewrite kron_1_r.
-  repeat rewrite kron_1_l; try auto_wf.
-  autorewrite with eval_db.
-  replace (S n + 1) with (S (S n)) by lia.
-  bdestruct (S (S n) <=? S (S n)).
-  assert ((S (S n) - S (S n)) = 0) by lia.
-  rewrite H1. simpl in *. rewrite phase_shift_rotation. gridify. easy.
-  assert (x = S n) by lia. subst.
-  restore_dims.
-  apply WF_uc_eval. lia.
-  assert (uc_well_typed (to_base_ucom (S n) (front_half (S n) f))) as WF.
-  apply front_half_WF. lia.
-  simpl in *. apply WF. simpl in *.
-  unfold EG.uc_eval. 
-  simpl in *.
-  rewrite change_dim_unfold with (m := S (S n)) (n := S n).
-  replace (S (S n)) with (S n + 1) by lia.
-  rewrite <- pad_dims_r. easy.
-  assert (uc_well_typed (to_base_ucom (S n) (front_half (S n) f))) as WF.
-  apply front_half_WF. lia.
-  simpl in *. apply WF.
-  unfold EG.uc_eval. 
-  simpl in *.
-  rewrite change_dim_unfold with (m := S (S n)) (n := S n).
-  replace (S (S n)) with (S n + 1) by lia.
-  rewrite <- pad_dims_r. easy.
-  assert (uc_well_typed (to_base_ucom (S n) (front_half (S n) f))) as WF.
-  apply front_half_WF. lia.
-  simpl in *. apply WF.
+  intros. rewrite tens_mult. apply tens_ext. intros r Hr. unfold delta.
+  destruct (r =? q); [reflexivity | apply Mmult_1_l, WF_I].
 Qed.
 
-Lemma long_z_WF: forall n f r, WF_Matrix (fst (long_z n f r)).
+(* scalars per qubit come out as a product *)
+Fixpoint cprod (n : nat) (k : nat -> C) : C :=
+  match n with 0 => C1 | S m => cprod m k * k m end.
+
+Lemma tens_scale_all : forall n (k : nat -> C) A,
+  tens n (fun r => k r .* A r) = cprod n k .* tens n A.
 Proof.
-  intros. induction n. simpl in *. 
-  auto with wf_db.
-  simpl in *.
-  destruct (is_i (f n)).
-  destruct (long_z n f r). simpl in *.
-  auto with wf_db.
-  destruct (long_z n f r).
-  destruct b. unfold first_pad. 
-  bdestruct (n =? 0);subst. restore_dims. simpl in *.
-  auto with wf_db.
-  bdestruct (n =? 1); subst. restore_dims. simpl in *.
-  auto with wf_db.
-  restore_dims. simpl in *.
-  replace (2 ^ n + (2 ^ n + 0)) with (2^n * 2) by lia.
-  apply WF_plus.
-  auto with wf_db. auto with wf_db.
-  simpl in *. auto with wf_db.
+  induction n; intros; simpl.
+  - rewrite Mscale_1_l. reflexivity.
+  - rewrite IHn. restore_dims. rewrite Mscale_kron_dist_l, Mscale_kron_dist_r, Mscale_assoc. reflexivity.
 Qed.
 
-Definition good_b (v: option nat) (b:bool) := match v with None => b = false | Some a => b = true end.
-
-Lemma synth_digital_mid_same: forall n dim amp f, n <= dim -> 0 < dim ->
-                    EG.uc_eval dim (fst (mid_paulis n amp f)) = (fst (long_z n f amp)) ⊗ I (2^(dim - n))
-                            /\ good_b (snd (mid_paulis n amp f)) (snd (long_z n f amp)).
+Lemma cprod_sign : forall n (k : nat -> C), (forall r, k r = C1 \/ k r = - C1) ->
+  exists a, cprod n k = Cexp a.
 Proof.
-  intros.
-  induction n; simpl in *; try lia.
+  induction n; intros k Hk; simpl.
+  - exists 0%R. rewrite Cexp_0. reflexivity.
+  - destruct (IHn k Hk) as [a Ha]. rewrite Ha. destruct (Hk n) as [-> | ->].
+    + exists a. lca.
+    + exists (a + PI)%R. rewrite Cexp_add, Cexp_PI. lca.
+Qed.
+
+(* final assembly shared by both backends:
+   W (cos I - i sin Z) W' = c (cos I - i sin P) when W Z W' = c P, W W' = c I per qubit *)
+Lemma conj_assemble : forall n t (W W' Zq : nat -> Square 2) (k : nat -> C) f,
+  (forall r, WF_Matrix (W r)) -> (forall r, WF_Matrix (W' r)) -> (forall r, WF_Matrix (Zq r)) ->
+  (forall r, W r × W' r = k r .* I 2) ->
+  (forall r, W r × Zq r × W' r = k r .* pauli2mat (f r)) ->
+  tens n W × (RtoC (cos t) .* I (2 ^ n) .+ (- Ci * RtoC (sin t)) .* tens n Zq) × tens n W'
+  = cprod n k .* expH (2 ^ n) t (pstr n f).
+Proof.
+  intros n t W W' Zq k f HW HW' HZ H1 H2.
+  rewrite expH_pstr.
+  rewrite Mmult_plus_distr_l, Mmult_plus_distr_r, !Mscale_mult_dist_r, !Mscale_mult_dist_l.
+  rewrite Mmult_1_r by (apply WF_tens; auto).
+  rewrite !tens_mult.
+  rewrite (tens_ext n (fun q => W q × W' q) (fun r => k r .* I 2)) by (intros; apply H1).
+  rewrite (tens_ext n (fun q => W q × Zq q × W' q) (fun r => k r .* pauli2mat (f r))) by (intros; apply H2).
+  rewrite !tens_scale_all, tens_I by auto.
+  rewrite !Mscale_assoc, Mscale_plus_distr_r, !Mscale_assoc.
+  unfold pstr. f_equal; f_equal; ring.
+Qed.
+
+(* ---------- IBM backend (Algorithm 2) ---------- *)
+
+Lemma inb_In : forall r l, inb Nat.eqb r l = true <-> In r l.
+Proof.
+  induction l; simpl; [split; easy |].
+  destruct (Nat.eqb_spec a r); subst; [tauto |]. rewrite IHl. split; [auto | intros [? | ?]; [lia | auto]].
+Qed.
+
+Lemma eqb_i : forall p, paulimat_eqb p paulii = is_i p.
+Proof. destruct p; reflexivity. Qed.
+
+Lemma find_aux_spec : forall qid rem f acc l,
+  find_nonI_bounded_aux qid rem f acc = Some l ->
+  (forall q, In q l <-> In q acc \/ ((q < qid)%nat /\ is_i (f q) = false)) /\
+  (NoDup acc -> (forall a, In a acc -> (qid <= a)%nat) -> NoDup l).
+Proof.
+  induction qid; intros rem f acc l H; simpl in H.
+  - inversion H; subst. split.
+    + intros q. rewrite <- in_rev. split; [auto | intros [? | ?]; [auto | lia]].
+    + intros. apply NoDup_rev. auto.
+  - rewrite eqb_i in H. destruct (is_i (f qid)) eqn:E.
+    + destruct (IHqid rem f acc l H) as [A B]. split.
+      * intros q. rewrite A. split; [intros [Hq | [Hq Hf]]; [auto | right; split; [lia | auto]] |].
+        intros [Hq | [Hq Hf]]; [auto | right; split; [| auto]]. destruct (Nat.eq_dec q qid); [subst; congruence | lia].
+
+      * intros Nd Ha. apply B; auto. intros a Ia. specialize (Ha a Ia). lia.
+    + destruct rem as [| rem']; [discriminate |].
+      destruct (IHqid rem' f (qid :: acc) l H) as [A B]. split.
+      * intros q. rewrite A. simpl. split.
+        -- intros [[Hq | Hq] | [Hq Hf]]; [subst; right; split; [lia | auto] | auto | right; split; [lia | auto]].
+        -- intros [? | [? ?]]; auto. destruct (Nat.eq_dec q qid); [subst; auto | right; split; [lia | auto]].
+      * intros Nd Ha. apply B.
+        -- constructor; auto. intros Ia. specialize (Ha qid Ia). lia.
+        -- intros a [<- | Ia]; [lia |]. specialize (Ha a Ia). lia.
+Qed.
+
+Lemma find_nonI_spec : forall n f ml, find_nonI n f = Some ml ->
+  (forall q, In q ml <-> (q < n)%nat /\ is_i (f q) = false) /\ NoDup ml.
+Proof.
+  intros n f ml H. unfold find_nonI in H. destruct (find_aux_spec _ _ _ _ _ H) as [A B].
   split.
-  unfold EG.uc_eval.
-  autorewrite with eval_db; try lia. gridify. easy. easy.
-  destruct (is_i (f n)); unfold EG.uc_eval in *; simpl in *.
-  destruct (long_z n f amp) eqn:eq1.
-  destruct (mid_paulis n amp f) eqn:eq2.
-  simpl in *.
-  destruct IHn;try lia.
-  split. rewrite H1. restore_dims.
-  rewrite kron_assoc. rewrite id_kron.
-  assert (2 ^ (dim - n) = 2 ^ 1 * 2 ^ (dim - S n)).
-  rewrite <- Nat.pow_add_r.
-  replace (1 + (dim - S n)) with (dim - n) by lia. easy.
-  rewrite H3. simpl in *. easy.
-  replace m with (fst (long_z n f amp)).
-  apply long_z_WF. rewrite eq1. easy.
-  auto_wf. auto_wf.
-  easy.
-  destruct (mid_paulis n amp f) eqn:eq1.
-  destruct (long_z n f amp) eqn:eq2.
-  simpl in *.
-  destruct IHn. lia. split.
-  unfold good_b in *. destruct o. subst. simpl in *.
-  rewrite H1.
-  rewrite denote_cnot.
-  rewrite unfold_ueval_cnot.
-  bdestruct (n <? n0).
-  autorewrite with eval_db; try lia.
-  bdestruct (n + (1 + (n0 - n - 1) + 1) <=? dim). simpl in *.
-  replace ((dim - (n + S (n0 - n - 1 + 1)))) with (dim - S n0) by lia.
-  unfold first_pad in *.
-  replace (3 * PI / 2 + PI / 2)%R with (2 *PI)%R by lra.
-  replace (PI / 2 + PI / 2)%R with (PI)%R by lra.
-  solve_matrix.
-  1-4: autorewrite with R_db C_db Cexp_db trig_db.
-  unfold Copp,Cmult,Cplus; simpl in *.
-  autorewrite with R_db C_db Cexp_db trig_db.
-  repeat rewrite Ropp_mult_distr_l.
-  replace (- (-1))%R with 1%R by lra.
-  autorewrite with R_db C_db Cexp_db trig_db.
-  specialize (sin2_cos2 ((PI * / 2 * / 2))) as H.
-  unfold Rsqr in H. rewrite Rplus_comm. rewrite H. lca.
-  lca. lca.
-  unfold Copp,Cmult,Cplus; simpl in *.
-  autorewrite with R_db C_db Cexp_db trig_db.
-  rewrite Ropp_mult_distr_r.
-  repeat rewrite Ropp_mult_distr_l.
-  replace (- (-1))%R with 1%R by lra.
-  autorewrite with R_db C_db Cexp_db trig_db.
-  specialize (sin2_cos2 ((PI * / 2 * / 2))) as H.
-  unfold Rsqr in H. rewrite H. lca.
-  rewrite H.
-  easy.
-  gridify.
-  rewrite IHn. easy.
+  - intros q. rewrite A. simpl. tauto.
+  - apply B; [constructor | intros a []].
 Qed.
 
-
-
-Theorem synth_digital_ibm_pauli_correctness: forall (n : nat) (t : R) (f : nat->paulimat), 0 < n ->
-  exp_paulis n t f = EG.uc_eval n (synth_digital_ibm_apauli n t f).
-Proof.
-  intros.
-  unfold exp_paulis,synth_digital_ibm_apauli.
-  destruct (long_z n f t ) eqn:eq1.
-  destruct (mid_paulis n t f) eqn:eq2.
-  rewrite synth_front_correctness; try lia.
-  specialize (synth_digital_mid_same n n t f) as H1.
-  destruct H1; try lia; simpl in *.
-  assert (fst (long_z n f t) ⊗ I (2 ^ (n - n)) = fst (long_z n f t)).
-  replace (n-n) with 0 by lia. simpl in *.
-  rewrite kron_1_r. easy. rewrite H2 in H0.
-  rewrite eq1 in H0; simpl in *. rewrite <- H0.
-  rewrite eq2.
-  unfold EG.uc_eval; simpl in *.
-  specialize (invert_same n (front_half n f)) as H3.
-  unfold EG.uc_eval in H3.
-  rewrite H3.
-  simpl in *.
-  rewrite <- invert_correct.
-  easy.
-  apply front_has_WF. 
-Qed.
-
-
-Fixpoint add_h (n:nat) (f: nat -> paulimat) : Square (2^n) :=
-  match n with
-   | 0 => I 1
-   | S m => if is_i (f m) then add_h m f ⊗ I 2 else add_h m f ⊗ hadamard
+Definition WL (p : paulimat) : Square 2 :=
+  match p with
+  | paulix => Hx
+  | pauliy => e1 (PI / 4) σz × Hx
+  | _ => I 2
   end.
 
-Definition long_x_inter (n:nat) (f: nat -> paulimat) t :=
-  add_h n f × (fst (long_z n f t)) × add_h n f.
-
-Fixpoint add_front_in (n:nat) (f: nat -> paulimat) : Square (2^n) :=
-  match n with
-   | 0 => I 1
-   | S m => match (f m) with
-              | pauliy => add_front_in m f ⊗ phase_shift (PI / (IZR 2))
-              | pauliz => add_front_in m f ⊗
-                      (phase_shift (PI / (IZR 2)) × x_rotation (PI / (IZR 2)) × (phase_shift (PI / (IZR 2))))
-              | _ => add_front_in m f ⊗ I 2
-            end
+Definition WR (p : paulimat) : Square 2 :=
+  match p with
+  | paulix => Hx
+  | pauliy => Hx × e1 (7 * PI / 4) σz
+  | _ => I 2
   end.
 
-Lemma phase_rotation_join : forall a a' b c, phase_shift a × rotation a' b c = rotation a' (b+a) c.
+Definition kI (p : paulimat) : C := match p with paulix | pauliy => - C1 | _ => C1 end.
+
+Lemma WF_e1 : forall t P, WF_Matrix P -> WF_Matrix (e1 t P).
+Proof. intros. unfold e1. auto with wf_db. Qed.
+
+Lemma WF_Hx : WF_Matrix Hx.
+Proof. unfold Hx. apply WF_mult; [apply WF_mult |]; apply WF_e1; auto with wf_db. Qed.
+
+Lemma WF_WL : forall p, WF_Matrix (WL p).
+Proof. destruct p; simpl; auto using WF_Hx, WF_e1 with wf_db. Qed.
+
+Lemma WF_WR : forall p, WF_Matrix (WR p).
+Proof. destruct p; simpl; auto using WF_Hx, WF_e1 with wf_db. Qed.
+
+Lemma WL_WR : forall p, WL p × WR p = kI p .* I 2.
 Proof.
-  intros. solve_matrix. 
-  all: autorewrite with R_db C_db Cexp_db trig_db.
-  lca. lca.
+  destruct p; unfold WL, WR, kI.
+  - rewrite Hx_eq. m2s.
+  - rewrite Hx_eq, Sx_eq, Sdx_eq. m2s.
+  - m2s.
+  - m2s.
 Qed.
 
-Lemma rotation_phase_join : forall a a' b c, rotation a' b c × phase_shift a = rotation a' b (a+c).
+Lemma WL_Z_WR : forall p, WL p × zfun p × WR p = kI p .* pauli2mat p.
 Proof.
-  intros. solve_matrix. 
-  all: autorewrite with R_db C_db Cexp_db trig_db.
-  lca. lca.
+  destruct p; unfold WL, WR, kI, zfun; simpl.
+  - rewrite Hx_eq. m2s.
+  - rewrite Hx_eq, Sx_eq, Sdx_eq. m2s.
+  - m2s.
+  - m2s.
 Qed.
 
-Definition inter_in_synth (n:nat) (f: nat -> paulimat) t :=
-  (adjoint (add_front_in n f)) × long_x_inter n f t × (add_front_in n f).
-
-Lemma add_front_eq: forall n f, add_h n f × add_front_in n f = add_front n f.
+Lemma fill_pl_single : forall q p r, fill_pl [q] p r = if r =? q then p else paulii.
 Proof.
-  intros. induction n; simpl in *.
-  gridify.
-  destruct (f n); simpl in *.
-  restore_dims.
-  rewrite kron_mixed_product.
-  rewrite IHn. gridify.
-  restore_dims.
-  rewrite kron_mixed_product.
-  rewrite IHn. easy.
-  restore_dims.
-  rewrite kron_mixed_product.
-  rewrite IHn.
-  assert ((hadamard
-   × (phase_shift (PI / 2) × x_rotation (PI / 2)
-      × phase_shift (PI / 2))) = I 2).
-  rewrite <- Rx_rotation.
-  rewrite phase_rotation_join.
-  rewrite rotation_phase_join.
-  rewrite <- hadamard_rotation.
-  replace (3 * PI / 2 + PI / 2)%R with (2 *PI)%R by lra.
-  replace (PI / 2 + PI / 2)%R with (PI)%R by lra.
-  solve_matrix.
-  1-4: autorewrite with R_db C_db Cexp_db trig_db.
-  unfold Copp,Cmult,Cplus; simpl in *.
-  autorewrite with R_db C_db Cexp_db trig_db.
-  repeat rewrite Ropp_mult_distr_l.
-  replace (- (-1))%R with 1%R by lra.
-  autorewrite with R_db C_db Cexp_db trig_db.
-  specialize (sin2_cos2 ((PI * / 2 * / 2))) as H.
-  unfold Rsqr in H. rewrite Rplus_comm. rewrite H. lca.
-  lca. lca.
-  unfold Copp,Cmult,Cplus; simpl in *.
-  autorewrite with R_db C_db Cexp_db trig_db.
-  rewrite Ropp_mult_distr_r.
-  repeat rewrite Ropp_mult_distr_l.
-  replace (- (-1))%R with 1%R by lra.
-  autorewrite with R_db C_db Cexp_db trig_db.
-  specialize (sin2_cos2 ((PI * / 2 * / 2))) as H.
-  unfold Rsqr in H. rewrite H. lca.
-  rewrite H.
-  easy.
-  gridify.
-  rewrite IHn. easy.
+  intros. unfold fill_pl. simpl. destruct (Nat.eqb_spec q r), (Nat.eqb_spec r q); subst; try lia; reflexivity.
 Qed.
 
-Lemma add_h_inv_same : forall n f, (add_h n f) † =  add_h n f.
+Lemma ugm_single : forall n q t p, (q < n)%nat ->
+  ugm n (t, fill_pl [q] p) = tens n (delta q (e1 t (pauli2mat p))).
 Proof.
-  intros. induction n.
-  gridify.
-  simpl in *.
-  destruct (is_i (f n)).
-  autorewrite with eval_db.
-  restore_dims.
-  rewrite kron_adjoint.
-  gridify. rewrite IHn. easy.
-  restore_dims.
-  rewrite kron_adjoint.
-  rewrite IHn. autorewrite with eval_db.
-  assert ((hadamard) † = hadamard).
-  solve_matrix_fast. rewrite H. easy.
+  intros. unfold ugm. simpl.
+  rewrite (expH_single n q t) by (first [assumption | intros r _ Hr; rewrite fill_pl_single; destruct (Nat.eqb_spec r q); [lia | reflexivity]]).
+  rewrite fill_pl_single, Nat.eqb_refl. reflexivity.
 Qed.
 
-Lemma synth_in_machine_same: forall n amp f,
-                    inter_in_synth n f amp = exp_paulis n amp f.
+Lemma R4_eq : R4 = 4%R.
+Proof. unfold R4. lra. Qed.
+
+Lemma R7_eq : R7 = 7%R.
+Proof. unfold R7, R2, R4. lra. Qed.
+
+Lemma ugsm_H : forall n q, (q < n)%nat -> ugsm n (H_u q) = tens n (delta q Hx).
 Proof.
- unfold inter_in_synth,long_x_inter,exp_paulis.
- intros.
- repeat rewrite Mmult_assoc.
- rewrite add_front_eq.
- rewrite <- Mmult_assoc.
- rewrite <- add_h_inv_same.
- rewrite <- Mmult_adjoint.
- rewrite add_front_eq. easy.
+  intros. unfold H_u, exp_ugate. simpl. rewrite R4_eq, !ugm_single by auto.
+  rewrite Mmult_1_r by (apply WF_tens_delta, WF_e1; auto with wf_db).
+  rewrite !tens_delta_mult. unfold Hx. rewrite Mmult_assoc. reflexivity.
 Qed.
 
-
-
-Definition conj_paulis (a b:paulimat) :=
-  match (a,b) with (paulix,paulix) => (C1,paulii)
-                 | (pauliy,pauliy) => (C1,paulii)
-                 | (pauliz,pauliz) => (C1,paulii)
-                 | (paulii,paulii) => (C1,paulii)
-                 | (paulix,pauliy) => (Ci,pauliz)
-                 | (paulix,pauliz) => (-Ci,pauliy)
-                 | (paulix,paulii) => (C1,paulix)
-                 | (pauliy,paulix) => (-Ci,pauliz)
-                 | (pauliy,pauliz) => (Ci,paulix)
-                 | (pauliy,paulii) => (C1,pauliy)
-                 | (pauliz,paulix) => (Ci,pauliy)
-                 | (pauliz,pauliy) => (-Ci,paulix)
-                 | (pauliz,paulii) => (C1,pauliz)
-                 | (paulii,paulix) => (C1,paulix)
-                 | (paulii,pauliy) => (C1,pauliy)
-                 | (paulii,pauliz) => (C1,pauliz)
-  end.
-
-Definition inter_pauli (a:paulimat) :=
-  match a with paulii => I 2
-             | paulix => σx
-             | pauliy => σy
-             | pauliz => σz
-  end.
-
-Lemma conj_correct : forall a b , inter_pauli a × inter_pauli b 
-           = (fst (conj_paulis a b)) .* inter_pauli (snd (conj_paulis a b)).
+Lemma ugsm_S : forall n q, (q < n)%nat -> ugsm n (S_u q) = tens n (delta q (e1 (PI / 4) σz)).
 Proof.
-  intros. unfold conj_paulis,inter_pauli in *.
-  destruct a;simpl in *. destruct b;simpl in *.
-  1-4:solve_matrix_fast.
-  destruct b;simpl in *.
-  1-4:solve_matrix_fast.
-  destruct b;simpl in *.
-  1-4:solve_matrix_fast.
-  destruct b;simpl in *.
-  1-4:solve_matrix_fast.
+  intros. unfold S_u, exp_ugate. simpl. rewrite R4_eq, ugm_single by auto.
+  apply Mmult_1_r, WF_tens_delta, WF_e1; auto with wf_db.
 Qed.
 
+Lemma ugsm_Sd : forall n q, (q < n)%nat -> ugsm n (SDag_u q) = tens n (delta q (e1 (7 * PI / 4) σz)).
+Proof.
+  intros. unfold SDag_u, exp_ugate. simpl. rewrite R4_eq, R7_eq, ugm_single by auto.
+  apply Mmult_1_r, WF_tens_delta, WF_e1; auto with wf_db.
+Qed.
+
+Definition mask (ml : list nat) (W : nat -> Square 2) : nat -> Square 2 :=
+  fun r => if inb Nat.eqb r ml then W r else I 2.
+
+Lemma mask_cons_l : forall n m ax A (W : nat -> Square 2), WF_Matrix A -> (forall r, WF_Matrix (W r)) ->
+  inb Nat.eqb m ax = false ->
+  tens n (mask ax W) × tens n (delta m A) = tens n (mask (m :: ax) (fun r => if r =? m then A else W r)).
+Proof.
+  intros n m ax A W WA WW Hn. rewrite tens_mult. apply tens_ext. intros r _.
+  unfold mask, delta. simpl. destruct (Nat.eqb_spec m r) as [<- | Hne].
+  - rewrite Hn, Nat.eqb_refl. apply Mmult_1_l, WA.
+  - destruct (Nat.eqb_spec r m); [lia |]. destruct (inb Nat.eqb r ax); apply Mmult_1_r; auto with wf_db.
+Qed.
+
+Lemma mask_cons_r : forall n m ax A (W : nat -> Square 2), WF_Matrix A -> (forall r, WF_Matrix (W r)) ->
+  inb Nat.eqb m ax = false ->
+  tens n (delta m A) × tens n (mask ax W) = tens n (mask (m :: ax) (fun r => if r =? m then A else W r)).
+Proof.
+  intros n m ax A W WA WW Hn. rewrite tens_mult. apply tens_ext. intros r _.
+  unfold mask, delta. simpl. destruct (Nat.eqb_spec m r) as [<- | Hne].
+  - rewrite Hn, Nat.eqb_refl. apply Mmult_1_r, WA.
+  - destruct (Nat.eqb_spec r m); [lia |]. destruct (inb Nat.eqb r ax); apply Mmult_1_l; auto with wf_db.
+Qed.
+
+Lemma mask_same : forall n m ax (W : nat -> Square 2) A, W m = A ->
+  tens n (mask (m :: ax) (fun r => if r =? m then A else W r)) = tens n (mask (m :: ax) W).
+Proof.
+  intros. apply tens_ext. intros r _. unfold mask. destruct (Nat.eqb_spec r m); subst; reflexivity.
+Qed.
+
+Lemma mask_skip : forall n m ax (W : nat -> Square 2), W m = I 2 ->
+  tens n (mask ax W) = tens n (mask (m :: ax) W).
+Proof.
+  intros. apply tens_ext. intros r _. unfold mask. simpl.
+  destruct (Nat.eqb_spec m r); subst; [| reflexivity]. rewrite H. destruct (inb _ _ _); reflexivity.
+Qed.
+
+Opaque H_u S_u SDag_u.
+
+Lemma helper_sem : forall n f ml, NoDup ml -> (forall m, In m ml -> (m < n)%nat) ->
+  ugsm n (fst (synth_analog_ibm_helper ml n f)) = tens n (mask ml (fun r => WL (f r))) /\
+  ugsm n (snd (synth_analog_ibm_helper ml n f)) = tens n (mask ml (fun r => WR (f r))).
+Proof.
+  intros n f. induction ml as [| m ax IH]; intros Nd Hlt; simpl.
+  - split; symmetry; apply tens_I; reflexivity.
+  - inversion Nd; subst.
+    destruct (IH H2 (fun m' Hm' => Hlt m' (or_intror Hm'))) as [IL IR].
+    destruct (synth_analog_ibm_helper ax n f) as [left right]. simpl in IL, IR.
+    assert (Hm : (m < n)%nat) by (apply Hlt; left; auto).
+    assert (Hn : inb Nat.eqb m ax = false)
+      by (destruct (inb Nat.eqb m ax) eqn:E; auto; apply inb_In in E; contradiction).
+    assert (WL' : forall r, WF_Matrix (WL (f r))) by (intros; apply WF_WL).
+    assert (WR' : forall r, WF_Matrix (WR (f r))) by (intros; apply WF_WR).
+    assert (TL : WF_Matrix (tens n (mask ax (fun r => WL (f r)))))
+      by (apply WF_tens; intros r; unfold mask; destruct (inb Nat.eqb r ax); [apply WF_WL | apply WF_I]).
+    assert (TR : WF_Matrix (tens n (mask ax (fun r => WR (f r)))))
+      by (apply WF_tens; intros r; unfold mask; destruct (inb Nat.eqb r ax); [apply WF_WR | apply WF_I]).
+    destruct (f m) eqn:Efm; cbn [fst snd]; rewrite !ugsm_app, IL, IR.
+    + rewrite ugsm_H by auto.
+      rewrite mask_cons_l, mask_cons_r by (auto using WF_Hx).
+      split; apply mask_same; rewrite Efm; reflexivity.
+    + rewrite ugsm_S, ugsm_H, ugsm_Sd, !tens_delta_mult by auto.
+      rewrite mask_cons_l, mask_cons_r by (auto using WF_Hx, WF_e1, WF_mult with wf_db).
+      split; apply mask_same; rewrite Efm; reflexivity.
+    + simpl ugsm. rewrite (Mmult_1_r _ _ _ TL), (Mmult_1_l _ _ _ TR).
+      split; apply mask_skip; rewrite Efm; reflexivity.
+    + simpl ugsm. rewrite (Mmult_1_r _ _ _ TL), (Mmult_1_l _ _ _ TR).
+      split; apply mask_skip; rewrite Efm; reflexivity.
+Qed.
+
+Transparent H_u S_u SDag_u.
+
+(* Lemma 4.7, IBM: the schedule of Algorithm 2 for a (at most) 2-local string *)
+Theorem synth_analog_ibm_correct : forall n t f ml, find_nonI n f = Some ml ->
+  ugsm n (synth_analog_ibm_single t n f) ∝ expH (2 ^ n) t (pstr n f).
+Proof.
+  intros n t f ml Hf. destruct (find_nonI_spec n f ml Hf) as [Hin Nd].
+  assert (Hlt : forall m, In m ml -> (m < n)%nat) by (intros m Hm; apply Hin in Hm; tauto).
+  destruct (helper_sem n f ml Nd Hlt) as [IL IR].
+  unfold synth_analog_ibm_single. rewrite Hf.
+  destruct (synth_analog_ibm_helper ml n f) as [left right]. simpl in IL, IR.
+  rewrite !ugsm_app. simpl. rewrite IL, IR.
+  rewrite Mmult_1_r by apply WF_ugm.
+  unfold ugm, exp_ugate. simpl. rewrite expH_pstr.
+  assert (HZ : pstr n (fill_pl ml pauliz) = zstr n f).
+  { apply tens_ext. intros r Hr. unfold fill_pl, zfun.
+    destruct (inb Nat.eqb r ml) eqn:E.
+    - apply inb_In, Hin in E. destruct E as [_ E]. rewrite E. reflexivity.
+    - destruct (is_i (f r)) eqn:Ei; [reflexivity |].
+      assert (In r ml) by (apply Hin; auto). apply inb_In in H. congruence. }
+  rewrite HZ.
+  assert (Hmask : forall W : paulimat -> Square 2, (forall p, is_i p = true -> W p = I 2) ->
+            tens n (mask ml (fun r => W (f r))) = tens n (fun r => W (f r))).
+  { intros W HW. apply tens_ext. intros r Hr. unfold mask.
+    destruct (inb Nat.eqb r ml) eqn:E; [reflexivity |].
+    symmetry. apply HW. destruct (is_i (f r)) eqn:Ei; auto.
+    assert (In r ml) by (apply Hin; auto). apply inb_In in H. congruence. }
+  rewrite (Hmask WL) by (destruct p; easy). rewrite (Hmask WR) by (destruct p; easy).
+  rewrite <- Mmult_assoc.
+  unfold zstr.
+  rewrite (conj_assemble n t (fun r => WL (f r)) (fun r => WR (f r)) (fun r => zfun (f r)) (fun r => kI (f r)) f).
+  - destruct (cprod_sign n (fun r => kI (f r))) as [a Ha]. { intros r. destruct (f r); simpl; auto. }
+    exists a. rewrite Ha. reflexivity.
+  - intros. apply WF_WL.
+  - intros. apply WF_WR.
+  - intros. unfold zfun. destruct (is_i _); auto with wf_db.
+  - intros. apply WL_WR.
+  - intros. apply WL_Z_WR.
+Qed.
+
+(* ---------- Indiana backend (Algorithm 3) ---------- *)
+
+Definition WiL (p : paulimat) : Square 2 :=
+  match p with pauliy => e1 (PI / 4) σz | pauliz => Hx | _ => I 2 end.
+
+Definition WiR (p : paulimat) : Square 2 :=
+  match p with pauliy => e1 (7 * PI / 4) σz | pauliz => Hx | _ => I 2 end.
+
+Definition kJ (p : paulimat) : C := match p with pauliz => - C1 | _ => C1 end.
+
+Definition xfun (p : paulimat) : Square 2 := if is_i p then I 2 else σx.
+
+Lemma WF_WiL : forall p, WF_Matrix (WiL p).
+Proof. destruct p; simpl; auto using WF_Hx, WF_e1 with wf_db. Qed.
+
+Lemma WF_WiR : forall p, WF_Matrix (WiR p).
+Proof. destruct p; simpl; auto using WF_Hx, WF_e1 with wf_db. Qed.
+
+Lemma WiL_WiR : forall p, WiL p × WiR p = kJ p .* I 2.
+Proof.
+  destruct p; unfold WiL, WiR, kJ.
+  - m2s.
+  - rewrite Sx_eq, Sdx_eq. m2s.
+  - rewrite Hx_eq. m2s.
+  - m2s.
+Qed.
+
+Lemma WiL_X_WiR : forall p, WiL p × xfun p × WiR p = kJ p .* pauli2mat p.
+Proof.
+  destruct p; unfold WiL, WiR, kJ, xfun; simpl.
+  - m2s.
+  - rewrite Sx_eq, Sdx_eq. m2s.
+  - rewrite Hx_eq. m2s.
+  - m2s.
+Qed.
+
+Lemma indiana_x_spec : forall n f r,
+  syn_analog_indiana_x' n f r = if (r <? n) && negb (is_i (f r)) then paulix else paulii.
+Proof.
+  induction n; intros f r; simpl; [reflexivity |].
+  destruct (is_i (f n)) eqn:E.
+  - rewrite IHn. destruct (Nat.ltb_spec r n), (Nat.ltb_spec r (S n)); try lia; try reflexivity.
+    assert (r = n) by lia. subst. rewrite E. reflexivity.
+  - destruct (Nat.eqb_spec r n).
+    + subst. rewrite E. destruct (Nat.ltb_spec n (S n)); [reflexivity | lia].
+    + rewrite IHn. destruct (Nat.ltb_spec r n), (Nat.ltb_spec r (S n)); try lia; reflexivity.
+Qed.
+
+Lemma ugm_delta : forall n q t p, (q < n)%nat ->
+  ugm n (t, fun i => if i =? q then p else paulii) = tens n (delta q (e1 t (pauli2mat p))).
+Proof.
+  intros. unfold ugm. simpl.
+  rewrite (expH_single n q t) by (first [assumption | intros r _ Hr; destruct (Nat.eqb_spec r q); [lia | reflexivity]]).
+  rewrite Nat.eqb_refl. reflexivity.
+Qed.
+
+Definition below (k : nat) (W : nat -> Square 2) : nat -> Square 2 := fun r => if r <? k then W r else I 2.
+
+Lemma below_step_l : forall n k (W : nat -> Square 2) A, (k < n)%nat -> W k = A -> WF_Matrix A ->
+  (forall r, WF_Matrix (W r)) ->
+  tens n (below k W) × tens n (delta k A) = tens n (below (S k) W).
+Proof.
+  intros n k W A Hk HW WA WW. rewrite tens_mult. apply tens_ext. intros r _. unfold below, delta.
+  destruct (Nat.ltb_spec r k), (Nat.ltb_spec r (S k)), (Nat.eqb_spec r k); subst; try lia.
+  - apply Mmult_1_r. apply WW.
+  - apply Mmult_1_l. apply WW.
+  - apply Mmult_1_l, WF_I.
+Qed.
+
+Lemma below_step_r : forall n k (W : nat -> Square 2) A, (k < n)%nat -> W k = A -> WF_Matrix A ->
+  (forall r, WF_Matrix (W r)) ->
+  tens n (delta k A) × tens n (below k W) = tens n (below (S k) W).
+Proof.
+  intros n k W A Hk HW WA WW. rewrite tens_mult. apply tens_ext. intros r _. unfold below, delta.
+  destruct (Nat.ltb_spec r k), (Nat.ltb_spec r (S k)), (Nat.eqb_spec r k); subst; try lia.
+  all: first [rewrite Mmult_1_l | rewrite Mmult_1_r]; first [reflexivity | apply WW | exact WA | apply WF_I].
+Qed.
+
+Lemma below_skip : forall n k (W : nat -> Square 2), W k = I 2 -> tens n (below k W) = tens n (below (S k) W).
+Proof.
+  intros. apply tens_ext. intros r _. unfold below.
+  destruct (Nat.ltb_spec r k), (Nat.ltb_spec r (S k)); try lia; try reflexivity.
+  assert (r = k) by lia. subst. auto.
+Qed.
+
+Lemma WF_below : forall n k W, (forall r, WF_Matrix (W r)) -> WF_Matrix (tens n (below k W)).
+Proof. intros. apply WF_tens. intros. unfold below. destruct (_ <? _); auto with wf_db. Qed.
+
+Opaque ugm.
+
+Lemma dl_sem : forall n f k accf A, (k <= n)%nat -> WF_Matrix A ->
+  (forall tl, ugsm n (accf tl) = A × ugsm n tl) ->
+  ugsm n (syn_analog_indiana_a_dl k f accf [])
+  = tens n (below k (fun r => WiL (f r))) × A × tens n (below k (fun r => WiR (f r))).
+Proof.
+  intros n f. induction k; intros accf A Hk WA Hacc; simpl.
+  - rewrite Hacc. simpl.
+    rewrite !tens_I by (intros; unfold below; simpl; reflexivity).
+    rewrite Mmult_1_l, !Mmult_1_r by auto with wf_db. reflexivity.
+  - assert (WiL' : forall r, WF_Matrix (WiL (f r))) by (intros; apply WF_WiL).
+    assert (WiR' : forall r, WF_Matrix (WiR (f r))) by (intros; apply WF_WiR).
+    destruct (f k) eqn:Efk.
+    + rewrite IHk with (A := A); auto; [| lia].
+      rewrite <- below_skip, <- (below_skip n k (fun r => WiR (f r))) by (rewrite Efk; reflexivity).
+      reflexivity.
+    + rewrite R4_eq, R7_eq.
+      rewrite IHk with (A := ugm n ((PI / 4)%R, fun i => if i =? k then pauliz else paulii) × A ×
+                              ugm n ((7 * PI / 4)%R, fun i => if i =? k then pauliz else paulii)).
+      * rewrite !ugm_delta by lia.
+        rewrite <- (below_step_l n k (fun r => WiL (f r)) (e1 (PI / 4)%R (pauli2mat pauliz)))
+          by (first [lia | (rewrite Efk; reflexivity) | (apply WF_e1; auto with wf_db) | (intros; apply WF_WiL) | (intros; apply WF_WiR)]).
+        rewrite <- (below_step_r n k (fun r => WiR (f r)) (e1 (7 * PI / 4)%R (pauli2mat pauliz)))
+          by (first [lia | (rewrite Efk; reflexivity) | (apply WF_e1; auto with wf_db) | (intros; apply WF_WiL) | (intros; apply WF_WiR)]).
+        rewrite !Mmult_assoc. reflexivity.
+      * lia.
+      * apply WF_mult; [apply WF_mult |]; auto using WF_ugm.
+      * intros tl. simpl. rewrite Hacc. simpl. rewrite !Mmult_assoc. reflexivity.
+    + rewrite R4_eq.
+      set (v1 := ((PI / 4)%R, fun i => if i =? k then paulix else paulii)).
+      set (v2 := ((PI / 4)%R, fun i => if i =? k then pauliz else paulii)).
+      assert (HG : ugm n v1 × (ugm n v2 × ugm n v1) = tens n (delta k Hx)).
+      { unfold v1, v2. rewrite !ugm_delta by lia. rewrite !tens_delta_mult. unfold Hx.
+        rewrite Mmult_assoc. reflexivity. }
+      rewrite IHk with (A := (ugm n v1 × (ugm n v2 × ugm n v1)) × A × (ugm n v1 × (ugm n v2 × ugm n v1))).
+      * rewrite HG.
+        rewrite <- (below_step_l n k (fun r => WiL (f r)) Hx) by (first [lia | (rewrite Efk; reflexivity) | apply WF_Hx | (intros; apply WF_WiL) | (intros; apply WF_WiR)]).
+        rewrite <- (below_step_r n k (fun r => WiR (f r)) Hx) by (first [lia | (rewrite Efk; reflexivity) | apply WF_Hx | (intros; apply WF_WiL) | (intros; apply WF_WiR)]).
+        rewrite !Mmult_assoc. reflexivity.
+      * lia.
+      * apply WF_mult; [apply WF_mult |]; auto using WF_ugm, WF_mult.
+      * intros tl. simpl. rewrite Hacc. simpl. rewrite !Mmult_assoc. reflexivity.
+    + rewrite IHk with (A := A); auto; [| lia].
+      rewrite <- below_skip, <- (below_skip n k (fun r => WiR (f r))) by (rewrite Efk; reflexivity).
+      reflexivity.
+Qed.
+
+Transparent ugm.
+
+(* Lemma 4.7, Indiana: the schedule of Algorithm 3 for any string *)
+Theorem synth_analog_indiana_correct : forall n t f,
+  ugsm n (synth_analog_indiana_single t n f) ∝ expH (2 ^ n) t (pstr n f).
+Proof.
+  intros n t f. unfold synth_analog_indiana_single, syn_analog_indiana_a.
+  rewrite (dl_sem n f n _ (ugm n (syn_analog_indiana_x t n f))); auto using WF_ugm.
+  assert (HL : tens n (below n (fun r => WiL (f r))) = tens n (fun r => WiL (f r)))
+    by (apply tens_ext; intros r Hr; unfold below; destruct (Nat.ltb_spec r n); [reflexivity | lia]).
+  assert (HR : tens n (below n (fun r => WiR (f r))) = tens n (fun r => WiR (f r)))
+    by (apply tens_ext; intros r Hr; unfold below; destruct (Nat.ltb_spec r n); [reflexivity | lia]).
+  rewrite HL, HR.
+  unfold ugm, syn_analog_indiana_x. simpl. rewrite expH_pstr.
+  assert (HX : pstr n (syn_analog_indiana_x' n f) = tens n (fun r => xfun (f r))).
+  { apply tens_ext. intros r Hr. rewrite indiana_x_spec. unfold xfun.
+    destruct (Nat.ltb_spec r n); [| lia]. destruct (is_i (f r)); reflexivity. }
+  rewrite HX.
+  rewrite (conj_assemble n t (fun r => WiL (f r)) (fun r => WiR (f r)) (fun r => xfun (f r)) (fun r => kJ (f r)) f).
+  - destruct (cprod_sign n (fun r => kJ (f r))) as [a Ha]. { intros r. destruct (f r); simpl; auto. }
+    exists a. rewrite Ha. reflexivity.
+  - intros. apply WF_WiL.
+  - intros. apply WF_WiR.
+  - intros. unfold xfun. destruct (is_i _); auto with wf_db.
+  - intros. apply WiL_WiR.
+  - intros. apply WiL_X_WiR.
+Qed.

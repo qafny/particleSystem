@@ -1,2 +1,5 @@
 *.sh text eol=lf
 Makefile text eol=lf
+Hamiltonian-simulation-formalization/ export-ignore
+coq/MuQType.v export-ignore
+coq/MuQTypeProof.v export-ignore

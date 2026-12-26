@@ -1,5 +1,5 @@
 
-(* QBlueMarQSim_FullCorrected.v *)
+(* QBlueMarQSimProof.v *)
 From Coq Require Import List Reals Arith Lia.
 Import ListNotations.
 Require Import QuantumLib.Matrix.
@@ -2587,7 +2587,9 @@ apply (Rmult_le_reg_r (INR N)).
 Qed.
 
 (******************************************************************************)
-(*   Theorem 4.1 interface                                                    *)
+(*   Theorem 4.1 interface.  The analytic error bound is a hypothesis here,     *)
+(*   not derived: MarQSim steps are correlated, so the bound depends on how     *)
+(*   fast the chain mixes, and the QDrift-style constant is assumed.            *)
 
 (******************************************************************************)
 
