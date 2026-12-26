@@ -2587,9 +2587,9 @@ apply (Rmult_le_reg_r (INR N)).
 Qed.
 
 (******************************************************************************)
-(*   Theorem 4.1 interface.  The analytic error bound is a hypothesis here,     *)
-(*   not derived: MarQSim steps are correlated, so the bound depends on how     *)
-(*   fast the chain mixes, and the QDrift-style constant is assumed.            *)
+(*   Theorem 4.1 interface.  The error bound here takes the analytic part as  *)
+(*   a hypothesis.  The bound itself is proved in QBlueMarQSimError.v          *)
+(*   (marqsim_error_bound), with a constant that depends on the mixing r.      *)
 
 (******************************************************************************)
 

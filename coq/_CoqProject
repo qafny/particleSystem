@@ -26,6 +26,7 @@ QBlueMarQSim.v
 QBlueMarQSimProof.v
 QBlueMinCostFlow.v
 QBlueMarQSimFlow.v
+QBlueMarQSimError.v
 QBlueQuantumWalk.v
 QBlueQSPCore.v
 QBlueQubitization.v
