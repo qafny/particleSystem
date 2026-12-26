@@ -11,13 +11,35 @@ export QBLUE_FLAGS
 # PennyLane baseline for the LCU run; its own environment, kept out of .venv
 PL_PYTHON ?= $(HOME)/pl-venv/bin/python
 
-.PHONY: all build extract qblue lcu grid ctime check-lcu qsvt-phases pennylane pennylane-short pennylane-angles angle-bench pennylane-tables paper phoenix openfermion thirdparty bounds tables plot clean
+.PHONY: all artifact quick proofs test build extract qblue lcu grid ctime check-lcu qsvt-phases pennylane pennylane-short pennylane-angles angle-bench pennylane-tables paper phoenix openfermion thirdparty bounds tables plot clean
 
 # Keep plotting after all experiments, including when make uses -j.
 all: qblue
 	$(MAKE) thirdparty
 	$(MAKE) bounds
 	$(MAKE) plot
+
+# Artifact evaluation, one command: proofs, compiler, tests, then every paper run.
+artifact: quick
+	$(MAKE) all
+	$(MAKE) lcu
+	$(MAKE) paper
+
+# Proofs, compiler and tests only (minutes, not hours)
+quick:
+	$(MAKE) proofs
+	$(MAKE) extract
+	$(MAKE) test
+
+# Build the Coq proofs; fail on any Admitted or non-standard axiom
+proofs:
+	bash scripts/check_proofs.sh
+
+# Compile a few small Hamiltonians on every path, and check LCU circuits against exact evolution
+test: build
+	mkdir -p results
+	cd mlqblue && "$(PYTHON)" gen_result_threaded.py --input job_quick.csv --output ../results/quick_results.csv --workers $(WORKERS)
+	"$(PYTHON)" scripts/check_lcu.py --counts
 
 # Coq proofs -> OCaml extraction -> mlqblue/qbluelib
 extract:
@@ -118,6 +140,6 @@ plot: tables
 
 clean:
 	rm -rf mlqblue/_build mlqblue/__pycache__ scripts/__pycache__ scripts/paper/__pycache__ results/plots
-	rm -f results/qblue_results.csv results/lcu_results.csv results/phoenix_results.csv results/openfermion_results.csv
+	rm -f results/quick_results.csv results/qblue_results.csv results/lcu_results.csv results/phoenix_results.csv results/openfermion_results.csv
 	rm -f results/bounds_results.csv results/tables.md results/tables.tex results/savings.csv
 	rm -f results/.qblue_results.* results/.qblue_results.csv.*.tmp results/.phoenix_results.csv.*.tmp results/.openfermion_results.csv.*.tmp

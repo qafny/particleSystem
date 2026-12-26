@@ -1,0 +1,9 @@
+# exact versions the paper runs used (Python 3.12); requirements.txt has the loose ones
+numpy==2.5.3
+scipy==1.18.1
+pandas==3.0.6
+matplotlib==3.11.2
+networkx==3.7
+qiskit==2.5.2
+openfermion==1.8.1
+phoenix-quantum

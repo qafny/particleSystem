@@ -22,9 +22,24 @@ the scripts that reproduce our benchmarks, including comparisons with
 | `mlqblue/` | OCaml driver (`performance.exe`), Hamiltonian parser, and benchmark Hamiltonians (`DataSet1/`) |
 | `scripts/` | Benchmark runners, OpenFermion and PHOENIX baselines, tables, plots, and circuit checks |
 
+## Quick start (Docker)
+
+```sh
+docker build -t qblue .                    # installs everything, checks the proofs, builds the compiler
+docker run --rm -it qblue make quick       # proofs + compiler + tests, about a minute after the build
+docker run --rm -it qblue make artifact    # also every benchmark in the paper (many hours)
+```
+
+`make quick` runs `make proofs` (builds the Coq development and fails on any
+`Admitted` or any axiom beyond Coq's standard ones, see
+[coq/README.md](coq/README.md)), `make extract`, and `make test` (26 small
+compile jobs over every path, and the LCU circuits checked against exact
+evolution). To keep results, mount a folder:
+`docker run --rm -it -v $PWD/results:/home/qblue/qblue/results qblue make artifact`.
+
 ## Requirements
 
-Linux, macOS, or WSL2 on Windows (native Windows is not supported), with:
+Without Docker: Linux, macOS, or WSL2 on Windows (native Windows is not supported), with:
 
 - [opam](https://opam.ocaml.org/) and Coq 8.16.1, plus `coq-quantumlib`, `coq-sqir`, `coq-voqc`
 - `dune`, `menhir`, `yojson`, `zarith`
@@ -43,13 +58,14 @@ opam pin add coq-sqir https://github.com/inQWIRE/SQIR.git
 opam pin add coq-voqc https://github.com/inQWIRE/SQIR.git
 
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt   # or requirements-lock.txt for the exact versions
 ```
 
 ## Build
 
 ```sh
-make extract   # check the Coq proofs and extract the compiler into mlqblue/qbluelib
+make proofs    # check the Coq proofs (no Admitted, only standard axioms)
+make extract   # extract the compiler into mlqblue/qbluelib
 make build     # build mlqblue/_build/default/performance.exe
 ```
 

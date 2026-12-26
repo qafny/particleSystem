@@ -1,0 +1,13 @@
+.git
+.venv
+**/_build
+**/_build_win
+**/__pycache__
+**/*.vo
+**/*.vos
+**/*.vok
+**/*.glob
+**/.*.aux
+coq/CoqMakefile*
+coq/.CoqMakefile.d
+Hamiltonian-simulation-formalization
