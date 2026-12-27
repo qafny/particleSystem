@@ -27,7 +27,7 @@ the scripts that reproduce our benchmarks, including comparisons with
 ```sh
 docker build -t qblue .                    # installs everything, checks the proofs, builds the compiler
 docker run --rm -it qblue make quick       # proofs + compiler + tests, about a minute after the build
-docker run --rm -it qblue make artifact    # also every benchmark in the paper (many hours)
+docker run --rm -it qblue make artifact    # also every Trotter benchmark in the paper (many hours)
 ```
 
 `make quick` runs `make proofs` (builds the Coq development and fails on any

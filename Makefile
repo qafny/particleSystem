@@ -19,11 +19,10 @@ all: qblue
 	$(MAKE) bounds
 	$(MAKE) plot
 
-# Artifact evaluation, one command: proofs, compiler, tests, then every paper run.
+# Artifact evaluation, one command: proofs, compiler, tests, then the Trotter runs.
+# lcu, pennylane and paper are for the LCU/QSVT work and aren't needed here.
 artifact: quick
 	$(MAKE) all
-	$(MAKE) lcu
-	$(MAKE) paper
 
 # Proofs, compiler and tests only (minutes, not hours)
 quick:
